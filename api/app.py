@@ -74,6 +74,7 @@ from quota import db as _db
 from quota import dns_rules as _dns_rules
 from quota.firewall import dict_to_config as _firewall_dict_to_config
 from quota.guest_state import is_pending_guest
+from quota.service_name import service_name
 from quota.guest_vouchers import VoucherAttemptLimiter, generate_voucher_code
 from quota import totp as _totp
 try:  # Optional for existing installations that have not installed the new dependency.
@@ -2034,6 +2035,13 @@ def create_app(
         except RuntimeError as exc:
             log.error("WAN apply failed: %s", exc)
             raise HTTPException(500, f"topology apply failed: {exc}")
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("WAN apply crashed")
+            raise HTTPException(
+                500, f"topology apply failed unexpectedly ({type(exc).__name__}: "
+                     f"{exc}); nothing was restarted")
         st["source"] = "dashboard"
         st["configured"] = body.topology
         st["pending"] = body.topology
@@ -2218,7 +2226,7 @@ def create_app(
             proc = subprocess.run(
                 ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-keyout", str(key_path), "-out", str(cert_path),
-                 "-days", "3650", "-subj", "/CN=quota-gateway"],
+                 "-days", "3650", "-subj", "/CN=netrex"],
                 capture_output=True, text=True, timeout=30)
             if proc.returncode != 0:
                 raise HTTPException(
@@ -2263,7 +2271,7 @@ def create_app(
         try:
             subprocess.Popen(
                 ["sh", "-c",
-                 "sleep 2 && systemctl restart quota-gateway"],
+                 f"sleep 2 && systemctl restart {service_name()}"],
                 start_new_session=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not schedule restart: %s", exc)
@@ -2330,7 +2338,7 @@ def create_app(
         try:
             subprocess.Popen(
                 ["sh", "-c",
-                 "sleep 2 && systemctl restart quota-gateway"],
+                 f"sleep 2 && systemctl restart {service_name()}"],
                 start_new_session=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not schedule restart: %s", exc)
@@ -2348,7 +2356,7 @@ def create_app(
         service, removes the nftables tables and tc shaping, and optionally
         powers the machine off. Runs a few seconds after this answers.
         Turning it back on needs a shell on the box:
-        ``sudo systemctl enable --now dnsmasq quota-gateway``."""
+        ``sudo systemctl enable --now dnsmasq netrex``."""
         from quota import power as _power
         try:
             result = await asyncio.to_thread(_power.schedule_gateway_off, body.poweroff)
@@ -2497,6 +2505,10 @@ def create_app(
         except RuntimeError as exc:
             log.error("PPPoE test failed: %s", exc)
             raise HTTPException(500, f"PPPoE test failed: {exc}")
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("PPPoE test crashed")
+            raise HTTPException(
+                500, f"PPPoE test could not run ({type(exc).__name__}: {exc})")
 
     @app.post("/api/wan/renew", dependencies=[Depends(_require_auth)])
     async def renew_wan() -> dict[str, Any]:

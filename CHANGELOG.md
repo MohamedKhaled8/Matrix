@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Quota Manager**, newest first — written in plain
+All notable changes to **Netrex** (formerly Quota Manager), newest first — written in plain
 language: what changed and how it affects you.
 
 _(For developers: versions live in `quota/version.py`; a release tag must
@@ -10,6 +10,16 @@ match it. Release notes are composed from a version's section below.)_
 
 Added:
 - **Guest VLAN: a separate guest network that reaches the internet but not your LAN.** In **Network** → *Guest VLAN* you set a VLAN id, a subnet and a DHCP range. Guests on that VLAN get their own addresses and DNS, can browse the internet, and cannot reach any device on your LAN, the router's admin page or anything else on a private address; only DNS, DHCP, ping and the dashboard page that serves the waiting page are answered by the gateway. Vouchers and guest mode work as before, and People & devices shows a **VLAN** tag on devices that sit on it. It needs a VLAN-aware switch and access points that tag the guest WiFi with the VLAN id. Guests are counted against their quota, but per-person speed limits do not apply on the guest VLAN yet, and it is IPv4 only. With the switch off, nothing changes (issue #113).
+
+Fixed:
+- **Renewing the PPPoE IP no longer re-dials while the old session is still closing.** The box now waits until the old dial has really exited before dialing again, so the ISP does not see a second, dead session.
+- **The WAN "Apply now" button is only active when there is something to apply.** In LAN mode with no changes it used to stay clickable, and the "pending change" notice stuck after you flipped the switch back.
+- **LAN addresses are saved again on NetworkManager boxes with IPv6 on.** Saving them failed every minute with "Invalid IPv6 address" (and the same error was logged twice), which left the LAN card on "needs repair" and could block switching back to LAN. An unchanged error is now logged once.
+- **Clear PPPoE problem messages.** The WAN card now says which stage is failing (link, login, session, IP address, internet) and what to do. "Needs repair" for the LAN card now lists the exact cause, and a failed switch between LAN and WAN says why it failed instead of a bare exit code.
+
+Changed:
+- **More of the old Quota Manager name is now Netrex.** The background service is now called `netrex` (`sudo systemctl status netrex`, `journalctl -u netrex`); the old name `quota-gateway` keeps working as a shortcut, and the update switches your box over by itself, with nothing to do. The commands shown in the dashboard (factory reset, turn off) and the README now use `netrex`, and the apt key is published as `netrex.gpg` (the old `quota-manager.gpg` stays for existing installs). Where the OpenWrt installer places the app and its service is renamed too; an existing OpenWrt install is moved to the new service name when you re-run the installer.
+- Your settings, data, folders (`/etc/quota-gateway`, `/var/lib/quota-gateway`) and signed-update checks are unchanged.
 
 ## [0.6.3] — 2026-12-11
 

@@ -15,7 +15,7 @@ import socket
 
 from quota.topology import (
     check_internet, check_internet_dns, detect_ppp, ensure_ppp_peer_options,
-    is_cgnat, restart_pppoe)
+    diagnose_pppoe, is_cgnat, restart_pppoe)
 
 
 def _mk_fake(responses: dict[str, tuple[int, str]]) -> callable:
@@ -212,6 +212,8 @@ def test_restart_pppoe_waits_between_stop_and_start():
     events = []
 
     def run(argv):
+        if argv[0] == "pgrep":
+            return (1, "")  # old pppd already gone
         events.append(argv[1])
         return (0, "active\n")
 
@@ -265,9 +267,10 @@ def test_restart_pppoe_restarts_and_reports_active():
     assert out["restarted"] is True
     assert out["state"] == "active"
     assert "ppp0" in out["detail"]
-    assert calls == [["systemctl", "stop", "quota-wan-ppp"],
-                     ["systemctl", "start", "quota-wan-ppp"],
-                     ["systemctl", "is-active", "quota-wan-ppp"]]
+    assert [c for c in calls if c[0] == "systemctl"] == [
+        ["systemctl", "stop", "quota-wan-ppp"],
+        ["systemctl", "start", "quota-wan-ppp"],
+        ["systemctl", "is-active", "quota-wan-ppp"]]
 
 
 def test_restart_pppoe_reports_inactive_state():
@@ -316,3 +319,43 @@ def test_restart_pppoe_unknown_is_active_answer_mapped():
     out = restart_pppoe("ppp0", run_command=run, sleep=_no_sleep)
     assert out["restarted"] is True
     assert out["state"] == "unknown"
+
+
+def test_restart_pppoe_waits_for_old_pppd_to_exit():
+    """The new dial must not start while the old pppd is still tearing down."""
+    events = []
+    alive = {"n": 3}
+
+    def run(argv):
+        if argv[0] == "pgrep":
+            alive["n"] -= 1
+            return (0 if alive["n"] > 0 else 1, "")
+        events.append(argv[1])
+        return (0, "active\n")
+
+    restart_pppoe("ppp0", run_command=run, sleep=_no_sleep)
+    assert alive["n"] <= 0 and events[:2] == ["stop", "start"]
+
+
+def test_diagnose_pppoe_names_the_failing_stage():
+    d = diagnose_pppoe(False, "", False, "Timeout waiting for PADO packets")
+    assert (d["stage"], d["code"]) == ("link", "no-server")
+    d = diagnose_pppoe(False, "", False, "CHAP authentication failed")
+    assert (d["stage"], d["code"]) == ("auth", "auth-failed")
+    d = diagnose_pppoe(False, "", False, "Connection terminated.")
+    assert d["stage"] == "session"
+    assert diagnose_pppoe(True, "100.127.1.2", False)["code"] == "cgnat"
+    assert diagnose_pppoe(True, "197.1.2.3", False)["stage"] == "internet"
+    assert diagnose_pppoe(True, "197.1.2.3", True)["code"] == "ok"
+    assert diagnose_pppoe(False, "", False, "")["code"] == "no-session"
+
+
+def test_diagnose_pppoe_flags_repeated_isp_hangups():
+    """Live box: connected, 'Modem hangup' 30 s later, re-connected with a new
+    session — another dialer on the same username is kicking this one."""
+    journal = ("PPP session is 42690\nModem hangup\nConnection terminated.\n"
+               "Sent PADT\nPPP session is 7065\n")
+    d = diagnose_pppoe(True, "10.1.2.3", False, journal)
+    assert (d["stage"], d["code"]) == ("session", "flapping")
+    # a healthy line is never called flapping, even with old hangups in the log
+    assert diagnose_pppoe(True, "10.1.2.3", True, journal)["code"] == "ok"

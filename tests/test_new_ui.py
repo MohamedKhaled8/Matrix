@@ -495,3 +495,23 @@ def test_sidebar_wordmark_hugs_logo_in_rtl():
     assert "flex:1" not in wm.replace(" ", "")
     btn = re.search(r"^\.collapse-btn\{([^}]*)\}", css, re.M).group(1)
     assert "margin-inline-start:auto" in btn.replace(" ", "")
+
+
+def test_wan_apply_failure_stays_visible():
+    """A failed LAN/WAN switch must leave the reason on the card (not only a
+    toast that vanishes) so an ordinary user can see what failed and retry."""
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[1].joinpath(
+        "web/js/pages/internetWan.js").read_text(encoding="utf-8")
+    assert "s.applyError = e.message" in src
+    assert 't("wan.apply.failed")' in src
+    assert "nothingToApply" in src
+
+
+def test_wan_test_sends_the_wan_card():
+    """The PPPoE test must dial on the WAN card typed in the form, not on a
+    guessed LAN card (two-NIC layout: wrong card = 'no PPPoE server')."""
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[1].joinpath(
+        "web/js/pages/internetWan.js").read_text(encoding="utf-8")
+    assert "/api/wan/test\", { pppoe_user: s.user.trim(), pppoe_password: s.pass, wan_if: s.wanIf.trim() }" in src

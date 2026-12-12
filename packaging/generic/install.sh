@@ -8,7 +8,8 @@
 set -euo pipefail
 
 APP_DIR=/opt/quota-manager
-SERVICE=quota-gateway
+SERVICE=netrex            # quota-gateway is kept as its alias (old installs only have that name)
+OLD_SERVICE=quota-gateway
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NO_DEPS=0
 UNINSTALL=0
@@ -22,8 +23,8 @@ for a in "$@"; do
     esac
 done
 
-log() { echo "[quota-manager] $*"; }
-die() { echo "[quota-manager] ERROR: $*" >&2; exit 1; }
+log() { echo "[netrex] $*"; }
+die() { echo "[netrex] ERROR: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo ./install.sh)"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required (systemctl not found)"
@@ -31,9 +32,9 @@ command -v systemctl >/dev/null 2>&1 || die "systemd is required (systemctl not 
 
 if [ "$UNINSTALL" -eq 1 ]; then
     log "stopping + disabling $SERVICE"
-    systemctl stop "$SERVICE" 2>/dev/null || true
-    systemctl disable "$SERVICE" 2>/dev/null || true
-    rm -f "/etc/systemd/system/$SERVICE.service"
+    systemctl stop "$SERVICE" "$OLD_SERVICE" 2>/dev/null || true
+    systemctl disable "$SERVICE" "$OLD_SERVICE" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$SERVICE.service" "/etc/systemd/system/$OLD_SERVICE.service"
     systemctl daemon-reload 2>/dev/null || true
     rm -rf "$APP_DIR"
     log "removed $APP_DIR. Config (/etc/quota-gateway) and data (/var/lib/quota-gateway) were kept."
@@ -55,7 +56,7 @@ if [ "$NO_DEPS" -eq 0 ]; then
 fi
 
 # Upgrade: stop the live service, keep the venv (pip is incremental), replace the code.
-systemctl stop "$SERVICE" 2>/dev/null || true
+systemctl stop "$SERVICE" "$OLD_SERVICE" 2>/dev/null || true
 mkdir -p "$APP_DIR"
 for item in run.py requirements-linux.txt LICENSE quota-manager.gpg release-keyring.gpg core quota api web scripts bin; do
     [ -e "$HERE/$item" ] || continue

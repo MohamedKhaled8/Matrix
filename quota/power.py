@@ -2,7 +2,7 @@
 
 The work is done by ``scripts/gateway_off.sh``; this only schedules it through
 ``systemd-run`` a few seconds out, so the API can answer first and the script
-keeps running after it stops ``quota-gateway.service`` (this very process).
+keeps running after it stops ``netrex.service`` (this very process).
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import logging
 import subprocess
 from pathlib import Path
 from typing import Callable
+
+from quota.service_name import service_name
 
 log = logging.getLogger("quota.power")
 
@@ -36,7 +38,7 @@ def schedule_gateway_off(poweroff: bool = False,
     """Schedule the gateway shutdown. Raises RuntimeError when it cannot."""
     if not script.exists():
         raise RuntimeError(f"shutdown script not found: {script}")
-    argv = ["systemd-run", "--unit=quota-gateway-off", "--collect",
+    argv = ["systemd-run", "--unit=netrex-off", "--collect",
             f"--on-active={DELAY_S}", "/bin/bash", str(script)]
     if poweroff:
         argv.append("poweroff")
@@ -62,8 +64,8 @@ def _systemd_run(unit: str, cmd: list[str],
 def schedule_restart(machine: bool = False,
                      run_command: RunCommand | None = None) -> dict[str, object]:
     """Restart the gateway service, or reboot the whole machine."""
-    cmd = ["systemctl", "reboot"] if machine else ["systemctl", "restart", "quota-gateway"]
-    _systemd_run("quota-gateway-restart", cmd, run_command)
+    cmd = ["systemctl", "reboot"] if machine else ["systemctl", "restart", service_name()]
+    _systemd_run("netrex-restart", cmd, run_command)
     log.warning("%s scheduled in %d s", "reboot" if machine else "gateway restart", DELAY_S)
     return {"scheduled": True, "machine": machine, "delay_s": DELAY_S}
 

@@ -1,5 +1,5 @@
 ---
-description: Documentation writing rules and audience targeting for QuotaManager
+description: Documentation writing rules and audience targeting for Netrex
 ---
 
 # Documentation Guidelines
