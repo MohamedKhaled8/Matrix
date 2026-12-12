@@ -146,7 +146,7 @@ export function updatesTab(ctx) {
   if (!u) return h("div", { class: "skeleton", style: { height: "220px" } });
   if (u.missing) return h("div", { class: "empty" }, h("b", {}, t("upd.unavail")));
   const off = !u.enabled;
-  const run = (key, fn, ok) => async () => { if (upd.busy) return; upd.busy = key; ctx.touch(); try { const r = await fn(); if (r && typeof r === "object" && "current_version" in r) { upd.u = r; upd.at = Date.now(); } if (ok) toast(ok); } catch (e) { fail(e); } finally { upd.busy = ""; await loadUpd(ctx, true); } };
+  const run = (key, fn, ok) => async () => { if (upd.busy) return; upd.busy = key; ctx.touch(); try { const r = await fn(); if (r && typeof r === "object" && "current_version" in r) { upd.u = r; upd.at = Date.now(); } if (r && typeof r === "object" && r.ok === false) throw new Error(r.reason || "install failed"); if (ok) toast(ok); } catch (e) { fail(e); } finally { upd.busy = ""; await loadUpd(ctx, true); } };
   const status = off ? t("upd.st.off") : u.checking ? t("upd.st.checking") : u.error ? (/timeout|timed ?out/i.test(u.error) ? t("upd.st.timeout") : t("upd.st.error")) : u.available ? t("upd.st.available") : u.latest_version ? t("upd.st.latest") : "—";
   const details = () => openDialog({ title: t("upd.details"), sub: `v${u.current_version} → v${u.latest_version}`, submitLabel: t("common.close"), infoOnly: true,
     content: (u.changelog || []).length ? (u.changelog || []).map((c) => h("div", { class: "field" }, h("b", {}, c.title), h("div", { class: "cl-body" }, ...mdLite(c.body)))) : [h("div", { class: "empty" }, t("upd.nolog"))], onSubmit: async () => true });

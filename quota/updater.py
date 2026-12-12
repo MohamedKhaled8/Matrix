@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -227,6 +228,29 @@ def _download(url: str, dest: str, timeout: float = 120.0) -> None:
             if not chunk:
                 break
             fh.write(chunk)
+
+
+#: where verified update packages are staged until the installer is done
+STAGE_ROOT = Path("/var/lib/quota-gateway/updates")
+
+
+def _make_stage_dir() -> str:
+    try:
+        STAGE_ROOT.mkdir(parents=True, exist_ok=True)
+        os.chmod(STAGE_ROOT, 0o700)
+        return tempfile.mkdtemp(prefix="quota-update-", dir=str(STAGE_ROOT))
+    except OSError:  # no writable state dir (tests, odd boxes)
+        return tempfile.mkdtemp(prefix="quota-update-")
+
+
+def _purge_stage_dirs() -> None:
+    """Remove staged packages left by earlier attempts (best effort)."""
+    for root in (STAGE_ROOT, Path(tempfile.gettempdir())):
+        try:
+            for entry in root.glob("quota-update-*"):
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _run_command(argv: list[str], timeout: float = 15.0) -> tuple[int, str]:
@@ -448,7 +472,13 @@ class Updater:
                     self._install_verified, release, latest, self.install_kind)
                 if not ok:
                     log.error("update install failed: %s", out[-2000:])
-                    return {"ok": False, "reason": "install failed (see logs)"}
+                    # Say WHY on the dashboard: the last lines of the package
+                    # manager's own output (the full text is in the log).
+                    tail = " | ".join(
+                        ln.strip() for ln in (out or "").splitlines()
+                        if ln.strip())[-300:]
+                    return {"ok": False,
+                            "reason": "install failed" + (f": {tail}" if tail else " (see logs)")}
                 s = await self._get_state()
                 s["last_install"] = _now_iso()
                 s["latest_version"] = ""  # the running version catches up
@@ -530,24 +560,33 @@ class Updater:
             raise UpdateVerificationError("The installed release signing keyring is missing")
 
         # A private directory keeps the verified bytes out of shared /tmp names.
-        # Download, verification, and install own the directory in one worker.
-        with tempfile.TemporaryDirectory(prefix="quota-update-") as directory:
-            root = Path(directory)
-            checksums = root / CHECKSUMS_NAME
-            signature = root / SIGNATURE_NAME
-            for asset in (CHECKSUMS_NAME, SIGNATURE_NAME):
-                self._download(urls[asset], str(root / asset))
-            _verify_signature(root, checksums, signature)
-            expected = _release_checksum(checksums, name)
-            package = root / name
-            self._download(urls[name], str(package))
-            actual = hashlib.sha256()
-            with package.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    actual.update(chunk)
-            if actual.hexdigest() != expected:
-                raise UpdateVerificationError("Downloaded package failed SHA-256 verification")
-            return self._install_package(kind, str(package))
+        # It is NOT removed when the install call returns: the package's own
+        # prerm stops this very service, which kills the ``systemd-run`` client
+        # (and returns early here) while apt/dpkg are still unpacking the file
+        # in the transient unit. Deleting the deb then made dpkg fail with
+        # "failed to read archive". Stale directories are purged on the next
+        # attempt, and after a clean install.
+        _purge_stage_dirs()
+        directory = _make_stage_dir()
+        root = Path(directory)
+        checksums = root / CHECKSUMS_NAME
+        signature = root / SIGNATURE_NAME
+        for asset in (CHECKSUMS_NAME, SIGNATURE_NAME):
+            self._download(urls[asset], str(root / asset))
+        _verify_signature(root, checksums, signature)
+        expected = _release_checksum(checksums, name)
+        package = root / name
+        self._download(urls[name], str(package))
+        actual = hashlib.sha256()
+        with package.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                actual.update(chunk)
+        if actual.hexdigest() != expected:
+            raise UpdateVerificationError("Downloaded package failed SHA-256 verification")
+        ok, out = self._install_package(kind, str(package))
+        if ok:
+            _purge_stage_dirs()
+        return ok, out
 
     def _find_deb_url(self, release: dict[str, Any], latest: str) -> str:
         return self._find_asset_url(release, latest, "deb")
@@ -587,12 +626,20 @@ class Updater:
             rc, out = 1, "systemd-run unavailable"
         if rc == 0:
             return True, out
+        if rc < 0 or rc in (130, 143):
+            # The client was killed (the package's prerm stopped this service)
+            # while the installer unit may still be running: not a result.
+            return False, (out or "").strip() or (
+                f"the installer was interrupted (signal {abs(rc) if rc < 0 else rc - 128}) "
+                "while it was running; check 'journalctl -u quota-update-install'")
         if "not found" in out or rc == 1:
             # no systemd-run — plain foreground command (tests / non-systemd)
             try:
                 rc, out = self._run_command(cmd, timeout=600.0)
             except (OSError, subprocess.SubprocessError) as exc:
                 return False, str(exc)
+        if rc != 0 and not (out or "").strip():
+            out = f"installer exited with code {rc} and printed nothing"
         return rc == 0, out
 
     def _install_deb(self, deb_path: str) -> tuple[bool, str]:

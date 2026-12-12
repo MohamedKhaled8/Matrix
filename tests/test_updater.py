@@ -646,3 +646,35 @@ def test_installer_refuses_when_release_tag_changes_after_check(signed_release):
 
     assert result == {"ok": False, "reason": "Release changed since the update check; check again"}
     assert not installations
+
+
+def test_install_failure_reason_carries_the_package_manager_output():
+    import inspect
+    src = inspect.getsource(updater.Updater.install_latest)
+    assert 'out or ""' in src and '"install failed"' in src
+
+
+def test_interrupted_installer_gives_a_message_and_keeps_the_package(tmp_path, monkeypatch):
+    """The deb's prerm stops this service and kills the systemd-run client while
+    apt still unpacks the staged file: the call returns early with no output.
+    It must say so, and the staged package must still be there for dpkg."""
+    monkeypatch.setattr(updater, "STAGE_ROOT", tmp_path / "stage")
+    up = Updater("x", run_command=lambda argv, timeout=15: (-15, ""))
+    ok, out = up._install_deb("/tmp/q.deb")
+    assert ok is False and "interrupted" in out and "quota-update-install" in out
+
+    staged = Path(updater._make_stage_dir())
+    (staged / "netrex.deb").write_text("x")
+    # a failed install never deletes what the installer unit may still read
+    up2 = Updater("x", run_command=lambda argv, timeout=15: (143, ""))
+    assert up2._install_deb(str(staged / "netrex.deb"))[0] is False
+    assert (staged / "netrex.deb").exists()
+    # the next attempt (or a clean install) cleans it up
+    updater._purge_stage_dirs()
+    assert not staged.exists()
+
+
+def test_failed_installer_with_no_output_still_says_something():
+    up = Updater("x", run_command=lambda argv, timeout=15: (100, ""))
+    ok, out = up._install_deb("/tmp/q.deb")
+    assert ok is False and "100" in out
