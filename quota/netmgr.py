@@ -479,7 +479,12 @@ class TopologyManager:
             "PPPOE_USER": pppoe_user or "",
             "PPPOE_PASSWORD": pppoe_password or "",
         }
-        rc, out = await asyncio.to_thread(self.run_command, ["bash", str(script)], env)
+        # Same lock as apply / renew: a test dial must never overlap the box's
+        # own dial being stopped, restarted or switched - the ISP allows one
+        # session per username, and a second one gets a dead address.
+        async with self._apply_lock:
+            rc, out = await asyncio.to_thread(self.run_command,
+                                              ["bash", str(script)], env)
         return self._parse_pppoe_test(rc, out)
 
     @staticmethod

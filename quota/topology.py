@@ -190,6 +190,12 @@ def restart_pppoe(interface: str = "ppp0",
     sleep(settle_s)
     rc, out = run(["systemctl", "start", "quota-wan-ppp"])
     if rc != 0:
+        # The dial is stopped and the box has no internet: never leave it so.
+        # Clear a failed state and try once more before giving up.
+        run(["systemctl", "reset-failed", "quota-wan-ppp"])
+        sleep(2.0)
+        rc, out = run(["systemctl", "start", "quota-wan-ppp"])
+    if rc != 0:
         return {"restarted": False, "state": "unknown", "stage": "service",
                 "detail": out.strip() or
                 f"systemctl start quota-wan-ppp exited {rc}"}

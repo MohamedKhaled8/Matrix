@@ -692,3 +692,24 @@ def test_test_script_waits_for_the_running_dial():
         "scripts/test_pppoe.sh").read_text(encoding="utf-8")
     assert "CODE=reused" in sh and "CODE=still-dialing" in sh
     assert "WAIT for it" in sh
+
+
+def test_topology_script_restores_line_on_failed_apply():
+    """A failed apply must put the NIC / default route / PPPoE dial back, not
+    only dnsmasq: otherwise the app rolls its settings back to LAN while the box
+    keeps a deleted default route (or a stopped dial) and has no internet."""
+    text = (Path(__file__).resolve().parent.parent /
+            "scripts/topology.sh").read_text(encoding="utf-8")
+    assert "_state_snapshot\ntrap _dnsmasq_exit_rollback EXIT" in text
+    body = text.split("_dnsmasq_exit_rollback() {", 1)[1].split("}", 1)[0]
+    assert "_state_restore" in body and "_dnsmasq_restore" in body
+    restore = text.split("_state_restore() {", 1)[1].split("\n}\n", 1)[0]
+    assert "_nic_wan" in restore and "_nic_lan" in restore
+    assert "systemctl start quota-wan-ppp" in restore
+    assert "ip route replace $PREV_DEFROUTE" in restore
+
+
+def test_pppoe_test_and_renew_share_the_apply_lock():
+    import inspect
+    src = inspect.getsource(TopologyManager.test_pppoe)
+    assert "self._apply_lock" in src
