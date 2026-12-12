@@ -58,6 +58,8 @@
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
 .c5{grid-column:span 5}.c7{grid-column:span 7}.c12{grid-column:span 12}.c6{grid-column:span 6}.c4{grid-column:span 4}
+.acct-grid>.card{display:flex;flex-direction:column}
+.acct-grid>.card>.fa,.acct-grid>.card>.kv{margin-top:auto}
 @media (max-width:1180px){.c5,.c7,.c6,.c4{grid-column:span 12}}
 .card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:var(--pad);box-shadow:var(--shadow);min-width:0}
 :root[data-fx=rich][data-theme=dark] .card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.04),transparent 38%)}

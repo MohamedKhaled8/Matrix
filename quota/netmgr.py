@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import logging
 import os
 import subprocess
@@ -595,9 +596,13 @@ class TopologyManager:
                                        old_topology)
             self.cfg.shaping.interface = old_interface
             self.cfg.dhcp.interface = old_dhcp_interface
+            reason = self._applier_reason(out)
+            what = ("Switching to LAN mode" if topology == "lan"
+                    else "Switching to WAN (PPPoE) mode")
             raise RuntimeError(
-                f"topology applier failed (exit {rc}); previous config restored "
-                f"so no restart was scheduled:\n{out.strip() or 'no output'}")
+                f"{what} failed: {reason}. Nothing was changed — the previous "
+                f"settings were restored and the app was not restarted. "
+                f"(topology applier exit {rc})\n{out.strip() or 'no output'}")
 
         self.spawn_restart()
         return {
@@ -606,6 +611,17 @@ class TopologyManager:
             "script_rc": rc,
             "script_output": out.strip()[-2000:],
         }
+
+    @staticmethod
+    def _applier_reason(out: str) -> str:
+        """The applier's own last error line, minus colour codes, so the
+        panel leads with the cause instead of a bare exit code."""
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", out or "")
+        lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+        for ln in reversed(lines):
+            if ln.startswith("[topology]") and "applied" not in ln:
+                return ln[len("[topology]"):].strip()[:300]
+        return lines[-1][:300] if lines else "the applier gave no details"
 
     def _read_config(self) -> str | None:
         path = self.config_path

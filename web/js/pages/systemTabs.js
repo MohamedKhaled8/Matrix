@@ -99,7 +99,7 @@ function passkeyCard(ctx) {
     try { await api.del("/api/passkeys/" + encodeURIComponent(id)); toast(t("pk.removed")); await loadPasskeys(ctx, true); if (!(pk.data && pk.data.passkeys || []).length) setLocalPasskey(false); } catch (e) { fail(e); }
   };
   const when = (ts) => ts ? new Date(ts * 1000).toLocaleDateString() : t("pk.never");
-  return h("section", { class: "card c12" },
+  return h("section", { class: "card c6" },
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("pk.title")), h("span", { class: "sub" }, t("pk.d"))), d ? chip(list.length ? "ok" : "", list.length ? iso(list.length) : t("acct.2fa.disabled")) : null),
     !d ? h("div", { class: "skeleton", style: { height: "40px" } }) : h("div", {},
       list.length ? h("div", { class: "kv" }, list.map((p) => h("div", {},
@@ -116,11 +116,11 @@ export function accountTab(ctx) {
     if (!acct.armed) { acct.armed = true; ev.currentTarget.classList.add("armed"); ev.currentTarget.textContent = t("dr.confirm"); setTimeout(() => { acct.armed = false; }, 4000); return; }
     acct.armed = false; try { await api.post("/api/totp/disable"); toast(t("acct.2fa.off")); await loadTotp(ctx, true); } catch (e) { fail(e); }
   };
-  return h("div", { class: "grid" },
+  return h("div", { class: "grid acct-grid" },
     h("section", { class: "card c6" },
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("acct.pw")), h("span", { class: "sub" }, t("acct.pw.d"))), sec.default_password ? chip("danger", t("acct.pw.default")) : null),
       h("div", { class: "fa" }, h("button", { type: "button", class: "btn primary", onclick: passwordDialog }, icon("lock", 15), t("acct.pw.title")))),
-    h("section", { class: "card" },
+    h("section", { class: "card c6" },
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("acct.name")), h("span", { class: "sub" }, t("acct.name.d")))),
       h("div", { class: "fa" }, h("button", { type: "button", class: "btn", onclick: () => nameDialog(ctx) }, icon("people", 15), t("acct.name.title")))),
     h("section", { class: "card c6" },
