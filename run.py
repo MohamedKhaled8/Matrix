@@ -3197,7 +3197,9 @@ class Gateway:
         ``systemctl`` calls off the event loop; never raises (the injectable
         restarter degrades to ``restarted=False`` with an honest detail).
         """
-        async with self._renew_lock:
+        async with self._renew_lock, self._lan_lock:
+            # _lan_lock is the topology apply lock (and the PPPoE test's): a
+            # renew must not tear the dial down while a switch or a test runs.
             result = await asyncio.to_thread(self._pppoe_restart)
             try:
                 await self.service.mark_wan_renew()

@@ -8,17 +8,16 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
-Fixed:
-- **The PPPoE test no longer refuses while the box is connecting.** It now waits for the running connection (up to 25 seconds) and tests that one, instead of showing "the box is already dialing". The result is one clean message in your language with the next step; the technical log is tucked under "Technical details".
-- **Switching to PPPoE or back to LAN now shows live progress.** A step list (saving and stopping the old session, restarting, dialing, getting an address, checking the internet) with a spinner, the buttons stay locked while it works, and it ends with a clear success or failure message.
-
-## [0.6.4] — 2026-12-12
+## [0.6.5] — 2026-12-12
 
 Added:
 - **Guest VLAN: a separate guest network that reaches the internet but not your LAN.** In **Network** → *Guest VLAN* you set a VLAN id, a subnet and a DHCP range. Guests on that VLAN get their own addresses and DNS, can browse the internet, and cannot reach any device on your LAN, the router's admin page or anything else on a private address; only DNS, DHCP, ping and the dashboard page that serves the waiting page are answered by the gateway. Vouchers and guest mode work as before, and People & devices shows a **VLAN** tag on devices that sit on it. It needs a VLAN-aware switch and access points that tag the guest WiFi with the VLAN id. Guests are counted against their quota, but per-person speed limits do not apply on the guest VLAN yet, and it is IPv4 only. With the switch off, nothing changes (issue #113).
 - **Backup internet line with automatic failover (first stage).** In **Network** → *Backup internet line* you pick the network card that the second line is plugged into (it must already have an address from its own router, or give its gateway). Netrex asks a public DNS server through each line every few seconds; when the main line fails the chosen number of checks in a row and the backup answers, traffic moves to the backup by itself, and it moves back once the main line has answered steadily for the delay you set. The page shows both lines, which one is active and the last switch, and each switch is written to the Activity log. Connections that are open when the line changes reset once. This stage covers a backup line on a second network card behind a router; PPPoE as a second line, and load balancing, are not included. With the switch off nothing changes (issue #112).
 
 Fixed:
+- **The PPPoE test no longer refuses while the box is connecting.** It now waits for the running connection (up to 25 seconds) and tests that one, instead of showing "the box is already dialing". The result is one clean message in your language with the next step; the technical log is tucked under "Technical details".
+- **Switching to PPPoE or back to LAN now shows live progress.** A step list (saving and stopping the old session, restarting, dialing, getting an address, checking the internet) with a spinner, the buttons stay locked while it works, and it ends with a clear success or failure message.
+- **A failed switch between LAN and PPPoE, or a failed renew, no longer leaves the box without internet.** If applying the change fails, the box now puts the network card, the default route and the PPPoE dial back as they were. A renew that fails to re-dial tries once more, and the PPPoE test, a renew and a switch can no longer run at the same time and fight over the ISP's single session.
 - **The System → Account tab is tidy again.** The Display name and Passkeys cards now line up with the password and 2FA cards in two even rows, instead of one being squeezed into a narrow strip.
 - **Renewing the PPPoE IP no longer re-dials while the old session is still closing.** The box now waits until the old dial has really exited before dialing again, so the ISP does not see a second, dead session.
 - **The WAN "Apply now" button is only active when there is something to apply.** In LAN mode with no changes it used to stay clickable, and the "pending change" notice stuck after you flipped the switch back.

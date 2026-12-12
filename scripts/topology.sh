@@ -274,9 +274,58 @@ _dnsmasq_restore() {
     DNSMASQ_PENDING=0
 }
 
+# What the box looked like BEFORE this run changed anything, so a failed apply
+# can put the line back (the app rolls config.yaml + the DB back on a failure;
+# without this the NIC / default route / PPPoE dial would stay half-switched
+# and the box would have no internet until a reboot).
+PREV_PPP_ACTIVE=0
+PREV_PPP_ENABLED=0
+PREV_DEFROUTE=""
+PREV_TAKEN=0
+_state_snapshot() {
+    systemctl is-active --quiet quota-wan-ppp 2>/dev/null && PREV_PPP_ACTIVE=1
+    systemctl is-enabled --quiet quota-wan-ppp 2>/dev/null && PREV_PPP_ENABLED=1
+    PREV_DEFROUTE="$(ip -4 route show default 2>/dev/null | head -n 1)" || PREV_DEFROUTE=""
+    PREV_TAKEN=1
+}
+
+# Best-effort, never fatal: runs from the EXIT trap after a failed apply.
+_state_restore() {
+    [ "$PREV_TAKEN" = 1 ] || return 0
+    set +e
+    if [ "$PREV_PPP_ACTIVE" = 1 ]; then
+        # The box was dialing PPPoE (WAN mode). Put the NIC back to WAN and
+        # re-dial: a failed switch to LAN must not leave it with no line.
+        warn "apply failed - restoring the previous WAN (PPPoE) state"
+        ( _nic_wan ) >/dev/null 2>&1 || warn "could not restore the WAN NIC addresses"
+        if [ "$PREV_PPP_ENABLED" = 1 ]; then
+            systemctl enable quota-wan-ppp >/dev/null 2>&1
+        fi
+        systemctl start quota-wan-ppp >/dev/null 2>&1 \
+            || warn "could not restart quota-wan-ppp"
+    elif [ "$TOPO" = "wan" ]; then
+        # The box was on the router (LAN mode). The WAN step deleted the default
+        # route and may have started a dial: undo both so internet comes back.
+        warn "apply failed - restoring the previous LAN state"
+        systemctl stop quota-wan-ppp >/dev/null 2>&1
+        systemctl disable quota-wan-ppp >/dev/null 2>&1
+        pkill -f "pppd call quota-wan" >/dev/null 2>&1
+        ( _nic_lan ) >/dev/null 2>&1 || warn "could not restore the LAN NIC addresses"
+        if [ -n "$PREV_DEFROUTE" ]; then
+            # shellcheck disable=SC2086
+            ip route replace $PREV_DEFROUTE >/dev/null 2>&1 \
+                || warn "could not restore the default route"
+        fi
+    fi
+    return 0
+}
+
 _dnsmasq_exit_rollback() {
     local status=$?
-    if [ "$status" -ne 0 ]; then _dnsmasq_restore; fi
+    if [ "$status" -ne 0 ]; then
+        _state_restore
+        _dnsmasq_restore
+    fi
     return "$status"
 }
 
@@ -421,6 +470,7 @@ _pppoe_lan() {
 # main
 # ---------------------------------------------------------------------------
 _dnsmasq_snapshot
+_state_snapshot
 trap _dnsmasq_exit_rollback EXIT
 if [ "$TOPO" = "wan" ]; then
     _nic_wan

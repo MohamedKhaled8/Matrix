@@ -231,6 +231,24 @@ def test_restart_pppoe_failed_start_is_honest():
     assert "start failed" in out["detail"]
 
 
+def test_restart_pppoe_retries_a_failed_start_once():
+    """stop worked but start failed: the dial must not stay down."""
+    starts = []
+
+    def run(argv):
+        if argv[0] == "pgrep":
+            return (1, "")
+        if argv[1] == "start":
+            starts.append(1)
+            return (1, "boom") if len(starts) == 1 else (0, "")
+        if argv[1] == "is-active":
+            return (0, "active\n")
+        return (0, "")
+
+    out = restart_pppoe("ppp0", run_command=run, sleep=_no_sleep)
+    assert out["restarted"] is True and len(starts) == 2
+
+
 def test_is_cgnat():
     assert is_cgnat("100.127.66.162")
     assert is_cgnat("100.64.0.1")
