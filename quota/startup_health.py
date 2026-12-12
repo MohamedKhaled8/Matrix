@@ -271,9 +271,36 @@ def _has_ipv6_addr(run: RunCommand, iface: str, addr: str) -> bool:
 
 
 def _nm_list(value: str) -> list[str]:
-    """Parse NetworkManager's comma-separated address property output."""
-    return [item.strip() for item in value.replace("\n", ",").split(",")
-            if item.strip() and item.strip() != "--"]
+    """Parse NetworkManager's comma-separated address property output.
+
+    ``nmcli -g`` (terse mode) backslash-escapes ``:`` and ``\\`` in values, so
+    an IPv6 address comes back as ``fd00\\:da7a\\:2\\:\\:1``. Feeding that back
+    into ``nmcli connection modify`` is rejected as an invalid IPv6 address
+    (live box: persisting the LAN addresses failed every minute), so undo the
+    escaping here.
+    """
+    items = []
+    for item in value.replace("\n", ",").split(","):
+        item = item.strip().replace("\\:", ":").replace("\\\\", "\\")
+        if item and item != "--":
+            items.append(item)
+    return items
+
+
+_LAST_LOGGED: dict[str, str] = {}
+
+
+def _log_error_once(key: str, message: str) -> None:
+    """Log an error only when it differs from the last one for ``key``.
+
+    The LAN reconcile runs every minute (and again from the network self-heal
+    in the same tick); an unchanged failure must not fill the journal.
+    """
+    if _LAST_LOGGED.get(key) == message:
+        log.debug("%s (unchanged)", message)
+        return
+    _LAST_LOGGED[key] = message
+    log.error("%s", message)
 
 
 def _persist_nm_addresses(run: RunCommand, iface: str,
@@ -339,7 +366,8 @@ def _persist_nm_addresses(run: RunCommand, iface: str,
         command += ["ipv6.addresses", ",".join(desired_v6)]
     code, out = run(command)
     if code != 0:
-        log.error("could not persist LAN addresses on %s: %s", iface, out.strip())
+        _log_error_once("persist-lan-" + iface,
+                        f"could not persist LAN addresses on {iface}: {out.strip()}")
         return False
 
     # A device with no active profile needs a connection activation; an active
