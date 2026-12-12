@@ -2023,6 +2023,13 @@ def create_app(
         except RuntimeError as exc:
             log.error("WAN apply failed: %s", exc)
             raise HTTPException(500, f"topology apply failed: {exc}")
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("WAN apply crashed")
+            raise HTTPException(
+                500, f"topology apply failed unexpectedly ({type(exc).__name__}: "
+                     f"{exc}); nothing was restarted")
         st["source"] = "dashboard"
         st["configured"] = body.topology
         st["pending"] = body.topology
@@ -2486,6 +2493,10 @@ def create_app(
         except RuntimeError as exc:
             log.error("PPPoE test failed: %s", exc)
             raise HTTPException(500, f"PPPoE test failed: {exc}")
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("PPPoE test crashed")
+            raise HTTPException(
+                500, f"PPPoE test could not run ({type(exc).__name__}: {exc})")
 
     @app.post("/api/wan/renew", dependencies=[Depends(_require_auth)])
     async def renew_wan() -> dict[str, Any]:

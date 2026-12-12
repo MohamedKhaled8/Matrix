@@ -68,7 +68,8 @@ from quota.upnp import (SETTING_KEY as UPNP_SETTING_KEY, UpnpContext,
                         UpnpManager, normalize_settings as upnp_settings)
 from quota.service import QuotaService
 from quota.topology import (check_internet, check_internet_dns, detect_ppp,
-                            ensure_ppp_peer_options, is_cgnat, restart_pppoe)
+                            diagnose_pppoe, ensure_ppp_peer_options, is_cgnat,
+                            read_pppoe_journal, restart_pppoe)
 from quota.updater import Updater
 
 log = logging.getLogger("quota.run")
@@ -938,6 +939,7 @@ class Gateway:
             uplink_gateway = ""
             if getattr(self.cfg.engine, "topology", "lan") != "wan":
                 uplink_gateway = getattr(self.cfg.dhcp, "router_ip", "") or ""
+            problems: list[str] = []
             healthy = ensure_network_infrastructure(
                 gateway_ip=gateway_ip,
                 uplink_ip=uplink_ip,
@@ -951,18 +953,21 @@ class Gateway:
                 uplink_gateway=uplink_gateway,
                 wan_interface=request.wan_interface,
                 expect_ipv6=ipv6_enabled,
+                problems=problems,
             )
             if self.config_path is not None:
                 try:
                     self._persist_lan_interface(selection.name)
                 except Exception:
                     log.exception("could not persist active LAN interface")
+                    problems.append("could not save the active LAN card to config.yaml")
                     healthy = False
             if self.shaper is not None and previous != selection.name:
                 try:
                     healthy = self.shaper.rebind(selection) and healthy
                 except Exception:
                     log.exception("tc shaper failed to rebind to %s", selection.name)
+                    problems.append(f"speed limiting (tc) could not move to {selection.name}")
                     healthy = False
             if getattr(self.cfg.engine, "topology", "lan") == "wan":
                 try:
@@ -972,11 +977,16 @@ class Gateway:
                         run=_default_run_command) and healthy
                 except Exception:
                     log.exception("could not reconcile the PPPoE interface")
+                    problems.append("the PPPoE dial settings could not be re-checked")
                     healthy = False
             binding = probe_dhcp_binding(
                 run=_default_run_command, expect_ipv6=ipv6_enabled,
                 expected_interface=selection.name)
             shaper_iface = getattr(self.shaper, "iface", "") or ""
+            if not binding.healthy:
+                problems.append(binding.evidence or "the DHCP server is not listening on the LAN card")
+            if shaper_iface and shaper_iface != selection.name:
+                problems.append(f"speed limiting is on {shaper_iface} but LAN is {selection.name}")
             healthy = (healthy and binding.healthy
                        and (not shaper_iface or shaper_iface == selection.name))
             self._lan_binding_status.update({
@@ -985,7 +995,7 @@ class Gateway:
                 "dhcp_v4": binding.ipv4_interface,
                 "dhcp_v6": binding.ipv6_interface,
                 "shaper": shaper_iface,
-                "reason": "" if healthy else binding.evidence or
+                "reason": "" if healthy else "; ".join(dict.fromkeys(problems)) or
                 "one or more LAN bindings failed verification",
             })
         else:
@@ -1111,6 +1121,7 @@ class Gateway:
             uplink_gateway = ""
             if getattr(self.cfg.engine, "topology", "lan") != "wan":
                 uplink_gateway = getattr(self.cfg.dhcp, "router_ip", "") or ""
+            problems: list[str] = []
             healthy = await asyncio.to_thread(
                 ensure_network_infrastructure,
                 gateway_ip=self.cfg.dhcp.gateway_ip,
@@ -1125,6 +1136,7 @@ class Gateway:
                 uplink_gateway=uplink_gateway,
                 wan_interface=wan_interface,
                 expect_ipv6=ipv6_enabled,
+                problems=problems,
             )
             if (changed or dhcp_configured != selection.name) \
                     and self.config_path is not None:
@@ -1133,6 +1145,7 @@ class Gateway:
                                             selection.name)
                 except Exception:
                     log.exception("could not persist active LAN interface")
+                    problems.append("could not save the active LAN card to config.yaml")
                     healthy = False
             if getattr(self.cfg.engine, "topology", "lan") == "wan":
                 try:
@@ -1141,9 +1154,12 @@ class Gateway:
                         reconcile_ppp_interface,
                         wan_interface=wan_interface or selection.name,
                         run=_default_run_command)
+                    if not ppp_ok:
+                        problems.append("the PPPoE dial settings do not match the LAN card")
                     healthy = ppp_ok and healthy
                 except Exception:
                     log.exception("could not reconcile the PPPoE interface")
+                    problems.append("the PPPoE dial settings could not be re-checked")
                     healthy = False
             if ipv6_enabled:
                 try:
@@ -1154,11 +1170,14 @@ class Gateway:
                 except Exception:
                     log.exception("could not reconcile IPv6 sysctls for %s",
                                   selection.name)
+                    problems.append("IPv6 kernel settings could not be applied")
                     healthy = False
             if self.shaper is not None and getattr(self.shaper, "iface", "") != selection.name:
                 async with self._shaping_lock:
                     try:
                         rebound = await asyncio.to_thread(self.shaper.rebind, selection)
+                        if not rebound:
+                            problems.append(f"speed limiting (tc) could not move to {selection.name}")
                         healthy = rebound and healthy
                     except Exception:
                         log.exception("tc shaper failed to rebind to %s", selection.name)
@@ -1172,6 +1191,10 @@ class Gateway:
             if shaper_iface and shaper_iface != selection.name:
                 log.warning("LAN bindings differ: DHCP=%s shaper=%s",
                             selection.name, shaper_iface)
+            if not binding.healthy:
+                problems.append(binding.evidence or "the DHCP server is not listening on the LAN card")
+            if shaper_iface and shaper_iface != selection.name:
+                problems.append(f"speed limiting is on {shaper_iface} but LAN is {selection.name}")
             healthy = healthy and binding.healthy and (
                 not shaper_iface or shaper_iface == selection.name)
             status = {
@@ -1180,7 +1203,7 @@ class Gateway:
                 "dhcp_v4": binding.ipv4_interface,
                 "dhcp_v6": binding.ipv6_interface,
                 "shaper": shaper_iface,
-                "reason": "" if healthy else binding.evidence or
+                "reason": "" if healthy else "; ".join(dict.fromkeys(problems)) or
                 "one or more LAN bindings failed verification",
             }
             self._lan_selection = selection
@@ -3296,6 +3319,18 @@ class Gateway:
         # dot must never claim a path the clients can't use. Gate it on the link
         # so "ppp0 down" and "internet ● Online" can't coexist.
         out["internet"] = reachable and (effective != "wan" or out["ppp0"] == "up")
+        if effective == "wan":
+            # WHICH stage is failing (link / auth / session / ip / internet) so
+            # the WAN tab can say what to do instead of a generic "down".
+            journal = ""
+            if not out["internet"]:
+                try:
+                    journal = await asyncio.to_thread(read_pppoe_journal)
+                except Exception:  # noqa: BLE001
+                    journal = ""
+            out["ppp_diag"] = diagnose_pppoe(
+                out["ppp0"] == "up", str(out["ppp_ip"]),
+                bool(out["internet"]), journal)
         return out
 
     # ------------------------------------------------------------- signals
