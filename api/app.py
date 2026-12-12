@@ -50,6 +50,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
                          GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
+                         UplinkFailoverUpdate,
                          HistoryDelete,
                          LoginRequest, LoginSettingsUpdate, MacListsUpdate,
                          MilestoneNotify, MilestoneDailyPlan,
@@ -369,6 +370,7 @@ def create_app(
     vpn_status_getter: Optional[Callable[[], dict]] = None,
     dnslog_health_getter: Optional[Callable[[], dict]] = None,
     wan_renew: Optional[Callable[[], object]] = None,
+    uplink_status_getter: Optional[Callable[[dict], dict]] = None,
     guest_vlan_sync: Optional[Callable[[], object]] = None,
     lan_networks_getter: Optional[Callable[[], list[str]]] = None,
     shaping_state_getter: Optional[Callable[[], dict]] = None,
@@ -3620,6 +3622,33 @@ def create_app(
                 "limit": await service.guest_limit(),
                 "speed_limit_mbps": await service.guest_speed_limit_mbps(),
                 "stop_new": await service.stop_new_connections()}
+
+    # -- Backup internet line / failover (issue #112) ---------------------------
+
+    def _uplink_nics() -> list[str]:
+        import os
+        try:
+            return sorted(n for n in os.listdir("/sys/class/net")
+                          if n not in ("lo",) and not n.startswith(("qvlan", "tun", "ifb", "docker", "veth")))
+        except OSError:
+            return []
+
+    async def _uplink_payload() -> dict[str, Any]:
+        cfg = await service.get_uplink_config()
+        st = uplink_status_getter(cfg) if uplink_status_getter else {"enabled": cfg["enabled"]}
+        return {**cfg, "status": st, "interfaces": _uplink_nics()}
+
+    @app.get("/api/network/uplinks", dependencies=[Depends(_require_auth)])
+    async def get_uplinks() -> dict[str, Any]:
+        return await _uplink_payload()
+
+    @app.post("/api/network/uplinks", dependencies=[Depends(_require_auth)])
+    async def set_uplinks(body: UplinkFailoverUpdate) -> dict[str, Any]:
+        try:
+            await service.set_uplink_config(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return await _uplink_payload()
 
     # -- Guest VLAN (issue #113) ------------------------------------------------
 

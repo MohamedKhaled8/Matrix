@@ -2747,6 +2747,7 @@ QuotaManager/
 │   │                         #   ip forwarding, ULA gateway address, nftables.conf, DNS routing
 │   ├── flows.py              # FlowSampler: conntrack byte deltas -> per-device top remote destinations
 │   │                         #   (+ dnsmasq reply IP->name cache, off-thread reverse DNS)
+│   ├── uplinks.py            # backup uplink failover (issue #112): per-line DNS probe, metric-5 default route
 │   ├── guest_vlan.py         # isolated guest VLAN (issue #113): qvlan<id> link, dnsmasq scope, inet quota_guest_vlan
 │   ├── ipv6_probe.py         # Ipv6Probe: ISP IPv6 reachability probe (600 s, hysteresis)
 │   ├── power_policy.py       # app-owned no-sleep policy: masks sleep targets + logind drop-in (engine.prevent_sleep)
@@ -2808,6 +2809,7 @@ QuotaManager/
     ├── test_new_ui.py        # dashboard at /, /ui/ redirect, no inline script/external URL, AR/EN key parity
     ├── test_flows.py         # live-traffic destination naming (DNS names, RDAP owners)
     ├── test_power_policy.py  # no-sleep self-heal (idempotent, same drop-in as the setup script)
+    ├── test_uplinks.py       # backup uplink config, failover/failback state machine, API
     ├── test_guest_vlan.py    # guest VLAN validation, rules, idempotent apply/removal, API
     ├── test_ipv6_setup.py    # dual-stack host setup (SLAAC/DHCPv6 on a ULA, NAT66)
     ├── test_ipv6_probe.py    # IPv6 reachability probe + fallback state
@@ -3264,6 +3266,20 @@ password change set the token to empty (not a takeover). The UI (`web/js/main.js
 and `boot()` and shows the notice on the sign-in screen (`login.replaced*` keys, en + ar).
 
 
+
+## Backup uplink failover (issue #112, stage 1)
+
+`quota/uplinks.py` (`UplinkMonitor`) + `Gateway._uplink_loop` (a background task started by tick step
+7a; probes every `interval_s`, notices a settings change within 5 s; the task also runs once at start
+while the feature is off, to remove a stale failover route). Config is JSON in the `uplink_failover`
+settings key (DB, rule 12), edited at `GET/POST /api/network/uplinks`. Health = a raw UDP DNS query
+bound to each line's interface (`SO_BINDTODEVICE`; UDP 53 is exempt from the quota cut). The primary
+is the interface owning the default route (or `primary_interface`); the backup is a second NIC
+already configured on the host. Failover = ONE route `default via <gw> dev <backup> metric 5`; failback
+= deleting it after the primary answered without a gap for `failback_delay_s`. The route is the whole
+kernel footprint, and NAT is unchanged (the masquerade is not tied to an output interface). Events go
+to the Activity log. Not in stage 1: PPPoE as the second line (the firewall/shaping/UPnP code still
+names `ppp0` literally) and load balancing. A restart mid-failover adopts the existing route.
 
 ## Guest VLAN (issue #113)
 
