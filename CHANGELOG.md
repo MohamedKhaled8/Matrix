@@ -10,6 +10,8 @@ match it. Release notes are composed from a version's section below.)_
 
 Fixed:
 - **A failed update is no longer hidden.** If installing an update failed, the dashboard still said "Installing — the box will restart" and then nothing happened. It now shows the real error from the package manager.
+- **Updating from the dashboard no longer fails halfway.** The downloaded package was deleted while the installer was still reading it (the update stops Netrex itself, which made the dashboard give up early), so the update broke with "failed to read archive" and the version stayed the same. The package now stays until the install is done, and an interrupted install says so instead of showing an empty error.
+- **Quieter, shorter update messages.** Updating an already configured box now ends with a short "Updated, settings kept" note instead of the long first-install instructions, and a stray "Unit quota-gateway.service could not be found" line is gone.
 
 ## [0.6.5] — 2026-12-12
 
