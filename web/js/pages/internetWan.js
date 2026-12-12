@@ -6,7 +6,7 @@ import { api } from "../core/api.js";
 import { sw, chip } from "../components/ui.js";
 import { toast } from "../components/toast.js";
 
-const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "" };
+const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "", applyError: "" };
 let armTimer = 0;
 
 async function load(ctx) {
@@ -67,13 +67,13 @@ export default function wanCard(ctx) {
 
   const apply = async (target) => {
     if (s.armed !== target) { arm(ctx, target); return; }
-    s.armed = ""; s.applying = true; ctx.touch();
+    s.armed = ""; s.applying = true; s.applyError = ""; ctx.touch();
     try {
       const body = { topology: target };
       if (target === "wan") { body.pppoe_user = s.user.trim(); body.pppoe_password = s.pass; body.wan_if = s.wanIf.trim(); }
       await api.post("/api/wan", body); s.dirty = false; s.pass = ""; s.note = t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan"); toast(s.note);
       setTimeout(() => { s.note = ""; ctx.touch(); }, 8000);
-    } catch (e) { s.dirty = false; toast(`${t("dr.failed")}: ${e.message}`, "bad"); }
+    } catch (e) { s.dirty = false; s.applyError = e.message; toast(`${t("dr.failed")}: ${String(e.message).split("\n")[0]}`, "bad"); }
     finally { s.applying = false; s.loaded = false; await ctx.refresh(); ctx.touch(); }
   };
   const warn = (which) => s.armed === which ? h("p", { class: "banner warn", role: "alert" }, t(which === "wan" ? "wan.warn.wan" : "wan.warn.lan")) : null;
@@ -89,6 +89,7 @@ export default function wanCard(ctx) {
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("wan.title")), h("span", { class: "sub" }, t("wan.sub"))),
       h("div", { style: { display: "flex", gap: "10px", "align-items": "center" } }, chip(live ? "warn" : "ok", live ? "WAN" : "LAN"), chip(linkUp ? "ok" : "", `ppp0 ${w.ppp0 || "n/a"}`))),
     banner ? h("p", { class: "banner " + (desired && !linkUp && !dirty ? "warn" : "info"), role: "status" }, banner) : null,
+    s.applyError ? h("div", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.apply.failed")), h("pre", { class: "wan-msg bad", style: { "white-space": "pre-wrap", direction: "ltr", "text-align": "start", "margin-top": "6px" } }, s.applyError)) : null,
     diag ? h("p", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.diag.stage." + diag.stage)), " — ", t("wan.diag." + diag.code),
       diag.detail ? h("span", { class: "sub", style: { display: "block", "margin-top": "4px", direction: "ltr", "text-align": "start" } }, diag.detail) : null) : null,
     s.note ? h("p", { class: "sub" }, s.note) : null,

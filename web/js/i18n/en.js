@@ -876,6 +876,7 @@ export default {
   "wan.diag.no-session": "No PPPoE session yet and no clear error in the log. Use Test PPPoE connection for the exact reason.",
   "wan.diag.cgnat": "The ISP gave a dead address (100.64.x.x) because it still sees another session on this username. Make sure the router is not dialing too, then wait 2-3 minutes.",
   "wan.diag.no-internet": "The line has an address but nothing reaches the internet (route or DNS). Wait a minute; if it stays, Revert to LAN and check the ISP.",
+  "wan.apply.failed": "The switch did not go through. Nothing was changed and your previous mode is still active. Press Apply now to retry, use \"Detect and repair LAN card\" above, or fix the cause below first:",
   "wan.revert": "Revert to LAN",
   "wan.cancel": "Cancel change",
   "wan.applied.wan": "WAN mode applied — the gateway is restarting.",
