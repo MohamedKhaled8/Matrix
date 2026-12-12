@@ -80,24 +80,34 @@ trap cleanup EXIT
 # off. So when quota-wan-ppp already holds the line, test THAT link instead.
 case "$(systemctl is-active quota-wan-ppp 2>/dev/null)" in active|activating|reloading) BOX_DIALING=1 ;; *) BOX_DIALING=0 ;; esac
 if [ "$BOX_DIALING" = 1 ]; then
-    line="$(ip -o -4 addr show dev ppp0 2>/dev/null)" || true
-    LIVE_LOCAL="$(echo "$line" | sed -n 's/.* inet \([0-9.]*\).*/\1/p')"
-    LIVE_PEER="$(echo "$line" | sed -n 's/.* peer \([0-9.]*\).*/\1/p')"
+    # The box's own dial is the line's one session. Reuse it: if it is still
+    # connecting, WAIT for it (up to ~25 s) instead of refusing — a test dial
+    # next to it would only compete for the session.
+    LIVE_LOCAL=""
+    for _ in $(seq 1 50); do
+        line="$(ip -o -4 addr show dev ppp0 2>/dev/null)" || true
+        LIVE_LOCAL="$(echo "$line" | sed -n 's/.* inet \([0-9.]*\).*/\1/p')"
+        [ -n "$LIVE_LOCAL" ] && break
+        sleep 0.5
+    done
     if [ -n "$LIVE_LOCAL" ]; then
+        LIVE_PEER="$(echo "$line" | sed -n 's/.* peer \([0-9.]*\).*/\1/p')"
         INTERNET=no
         if ping -c 1 -W 2 -I ppp0 8.8.8.8 >/dev/null 2>&1 ||
            ping -c 1 -W 2 -I ppp0 1.1.1.1 >/dev/null 2>&1; then
             INTERNET=yes
         fi
         echo "RESULT=success"
+        echo "CODE=reused"
         echo "LOCAL=$LIVE_LOCAL"
         echo "PEER=$LIVE_PEER"
         echo "INTERNET=$INTERNET"
-        echo "DETAIL=the box's own PPPoE session is already up on ppp0 (L:$LIVE_LOCAL <-> P:$LIVE_PEER); internet reachable: $INTERNET. No test dial was made: a second session on the same username is refused or gets a dead address."
+        echo "DETAIL=the box's own PPPoE session is up on ppp0 (L:$LIVE_LOCAL <-> P:$LIVE_PEER); internet reachable: $INTERNET. It was tested instead of dialing a second session."
         exit 0
     fi
     echo "RESULT=link-down"
-    echo "DETAIL=the box is already dialing this line (quota-wan-ppp is running but ppp0 has no address yet). A test dial now would compete with it for the one session the ISP allows; wait a minute, or switch to LAN mode first to test new credentials."
+    echo "CODE=still-dialing"
+    echo "DETAIL=quota-wan-ppp is dialing but ppp0 still has no address after 25 s"
     exit 0
 fi
 

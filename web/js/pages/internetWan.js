@@ -6,7 +6,7 @@ import { api } from "../core/api.js";
 import { sw, chip } from "../components/ui.js";
 import { toast } from "../components/toast.js";
 
-const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "", applyError: "" };
+const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "", applyError: "", prog: null, testStart: 0, tick: 0 };
 let armTimer = 0;
 
 async function load(ctx) {
@@ -38,10 +38,50 @@ async function repairLan(ctx) {
 }
 
 function verdict(r) {
-  if (r && r.ok) return { ok: true, text: `${t("wan.t.ok")}${r.local_ip ? `  ${iso(r.local_ip)} ↔ ${iso(r.peer_ip)}` : ""}  ${t("wan.t.net")}: ${r.internet ? t("wan.yes") : t("wan.no")}${r.internet ? "" : "\n" + (r.detail || "")}` };
-  const st = (r && r.status) || "error", known = ["no-pppoe-server", "auth-failed", "concurrent-session", "link-down", "error"].includes(st) ? st : "error";
-  const lead = known === "concurrent-session" ? t("wan.t.second") : `${t("wan.t.fail")} — ${(r && r.detail) || t("wan.t.nodial")}`;
-  return { ok: known === "concurrent-session" ? null : false, text: `${lead}\n→ ${t("wan.fix." + known)}${r && r.script_output ? "\n" + r.script_output : ""}` };
+  const raw = (r && r.script_output) || "";
+  if (r && r.ok) return { ok: true, raw, text: `${t("wan.t.ok")}${r.local_ip ? `  ${iso(r.local_ip)}` : ""}\n${t("wan.t.net")}: ${r.internet ? t("wan.yes") : t("wan.no")}${r.code === "reused" ? "\n" + t("wan.t.reused") : ""}${r.internet ? "" : "\n→ " + t("wan.t.nonet")}` };
+  const st = (r && r.status) || "error";
+  const known = r && r.code === "still-dialing" ? "still-dialing" : ["no-pppoe-server", "auth-failed", "concurrent-session", "link-down", "error"].includes(st) ? st : "error";
+  const lead = known === "concurrent-session" ? t("wan.t.second") : t("wan.t.fail");
+  return { ok: known === "concurrent-session" ? null : false, raw, text: `${lead}\n→ ${t("wan.fix." + known)}` };
+}
+
+// Live progress of an apply: real steps read from /api/wan, never a timer pretending to know.
+const STEPS = { wan: ["save", "restart", "dial", "ip", "net"], lan: ["save", "restart", "back"] };
+export function progressPhase(target, w, reachable) {
+  if (!reachable || !w || w.topology !== target) return "restart";
+  if (target === "lan") return w.internet === true ? "done" : "back";
+  if (w.ppp0 !== "up") return "dial";
+  if (w.internet !== true) return w.ppp_ip ? "net" : "ip";
+  return "done";
+}
+let progToken = 0;
+async function track(ctx, target) {
+  const token = ++progToken, t0 = Date.now();
+  s.prog = { target, phase: "restart", fail: "" }; ctx.touch();
+  while (token === progToken && Date.now() - t0 < 180000) {
+    await new Promise((res) => setTimeout(res, 2000));
+    if (token !== progToken) return;
+    let w = null;
+    try { w = await api.get("/api/wan"); } catch { w = null; }
+    const phase = progressPhase(target, w, !!w);
+    const dg = w && w.ppp_diag;
+    s.prog = { target, phase, fail: "" };
+    if (phase === "done") { s.prog.done = true; ctx.touch(); await ctx.refresh(); setTimeout(() => { if (token === progToken) { s.prog = null; ctx.touch(); } }, 6000); return; }
+    if (target === "wan" && dg && ["auth-failed", "no-nic"].includes(dg.code) && Date.now() - t0 > 20000) { s.prog = { target, phase, fail: "wan.diag." + dg.code }; ctx.touch(); return; }
+    ctx.touch();
+  }
+  if (token === progToken) { s.prog = { target, phase: s.prog ? s.prog.phase : "restart", fail: "wan.p.timeout" }; ctx.touch(); }
+}
+const spin = () => h("span", { class: "spin", "aria-hidden": "true" });
+function progressCard(p) {
+  const steps = STEPS[p.target], idx = p.done ? steps.length : Math.max(0, steps.indexOf(p.phase));
+  return h("div", { class: "banner " + (p.fail ? "warn" : p.done ? "info" : "info"), role: "status", "aria-live": "polite" },
+    h("b", {}, p.done ? t("wan.p.done." + p.target) : p.fail ? t("wan.p.failed") : t("wan.p.title." + p.target)),
+    h("ol", { class: "guide", style: { "list-style": "none", padding: 0, margin: "8px 0 0" } }, steps.map((k, i) =>
+      h("li", { style: { display: "flex", gap: "8px", "align-items": "center", opacity: i > idx ? ".5" : "1" } },
+        i < idx ? h("span", {}, "✓") : i === idx && !p.done && !p.fail ? spin() : h("span", {}, i === idx && p.fail ? "✗" : "○"), t("wan.p." + k)))),
+    p.fail ? h("p", { class: "sub", style: { "margin-top": "6px" } }, t(p.fail)) : null);
 }
 
 export default function wanCard(ctx) {
@@ -67,12 +107,11 @@ export default function wanCard(ctx) {
 
   const apply = async (target) => {
     if (s.armed !== target) { arm(ctx, target); return; }
-    s.armed = ""; s.applying = true; s.applyError = ""; ctx.touch();
+    s.armed = ""; s.applying = true; s.applyError = ""; s.prog = null; progToken++; ctx.touch();
     try {
       const body = { topology: target };
       if (target === "wan") { body.pppoe_user = s.user.trim(); body.pppoe_password = s.pass; body.wan_if = s.wanIf.trim(); }
-      await api.post("/api/wan", body); s.dirty = false; s.pass = ""; s.note = t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan"); toast(s.note);
-      setTimeout(() => { s.note = ""; ctx.touch(); }, 8000);
+      await api.post("/api/wan", body); s.dirty = false; s.pass = ""; s.note = ""; toast(t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan")); track(ctx, target);
     } catch (e) { s.dirty = false; s.applyError = e.message; toast(`${t("dr.failed")}: ${String(e.message).split("\n")[0]}`, "bad"); }
     finally { s.applying = false; s.loaded = false; await ctx.refresh(); ctx.touch(); }
   };
@@ -82,6 +121,7 @@ export default function wanCard(ctx) {
     : desired ? t(linkUp ? "wan.b.up" : "wan.b.down") : "";
   // Nothing to apply: no edits, the switch matches the saved mode, and (in WAN) the line is healthy.
   // A WAN box whose line is down keeps the button so the dial can be re-applied.
+  const working = s.applying || s.testing || (s.prog && !s.prog.done && !s.prog.fail);
   const nothingToApply = !dirty && on === desired && (!desired || (linkUp && w.internet === true));
   const diag = desired && live && !dirty && w.ppp_diag && w.ppp_diag.code && w.ppp_diag.code !== "ok" ? w.ppp_diag : null;
 
@@ -89,6 +129,7 @@ export default function wanCard(ctx) {
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("wan.title")), h("span", { class: "sub" }, t("wan.sub"))),
       h("div", { style: { display: "flex", gap: "10px", "align-items": "center" } }, chip(live ? "warn" : "ok", live ? "WAN" : "LAN"), chip(linkUp ? "ok" : "", `ppp0 ${w.ppp0 || "n/a"}`))),
     banner ? h("p", { class: "banner " + (desired && !linkUp && !dirty ? "warn" : "info"), role: "status" }, banner) : null,
+    s.prog ? progressCard(s.prog) : null,
     s.applyError ? h("div", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.apply.failed")), h("pre", { class: "wan-msg bad", style: { "white-space": "pre-wrap", direction: "ltr", "text-align": "start", "margin-top": "6px" } }, s.applyError)) : null,
     diag ? h("p", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.diag.stage." + diag.stage)), " — ", t("wan.diag." + diag.code),
       diag.detail ? h("span", { class: "sub", style: { display: "block", "margin-top": "4px", direction: "ltr", "text-align": "start" } }, diag.detail) : null) : null,
@@ -123,12 +164,14 @@ export default function wanCard(ctx) {
         field(t("wan.pass"), h("input", { class: "input ltr", type: "password", value: s.pass, autocomplete: "new-password", placeholder: s.hasPass ? t("wan.pass.stored") : t("wan.pass.enter"), oninput: (e) => { s.pass = e.target.value; s.dirty = true; } }))),
       field(t("wan.if"), h("input", { class: "input ltr", value: s.wanIf, placeholder: "eth1", spellcheck: "false", oninput: (e) => { s.wanIf = e.target.value; s.dirty = true; } }), t("wan.if.h")),
       h("div", { class: "fa" }, h("button", { type: "button", class: "btn ghost sm", disabled: s.testing, onclick: () => runTest(false) }, s.testing ? t("wan.t.running") : t("wan.t.btn"))),
-      s.msg ? h("pre", { class: "wan-msg " + (s.msg.ok ? "ok" : s.msg.ok === false ? "bad" : "") }, s.msg.text) : null,
+      s.testing ? h("div", { class: "banner info", role: "status", style: { display: "flex", gap: "8px", "align-items": "center" } }, spin(), s.msg ? s.msg.text : t("wan.t.run")) : null,
+      !s.testing && s.msg ? h("pre", { class: "wan-msg " + (s.msg.ok ? "ok" : s.msg.ok === false ? "bad" : "") }, s.msg.text) : null,
+      !s.testing && s.msg && s.msg.raw ? h("details", {}, h("summary", { class: "sub" }, t("wan.t.details")), h("pre", { class: "wan-msg" }, s.msg.raw)) : null,
       h("p", { class: "sub" }, t("wan.t.h"))) : null,
     s.armed ? warn(s.armed) : null,
     h("div", { class: "fa", style: { "margin-top": "14px" } },
-      h("button", { type: "button", class: "btn " + (s.armed === (on ? "wan" : "lan") ? "danger" : "primary"), disabled: s.applying || nothingToApply, onclick: () => apply(on ? "wan" : "lan") }, s.applying ? t("wan.applying") : s.armed === (on ? "wan" : "lan") ? t("dr.confirm") : t("wan.apply")),
-      on && (desired || live) ? h("button", { type: "button", class: "btn ghost", disabled: s.applying, onclick: () => apply("lan") }, s.armed === "lan" ? t("dr.confirm") : t("wan.revert")) : null,
+      h("button", { type: "button", class: "btn " + (s.armed === (on ? "wan" : "lan") ? "danger" : "primary"), disabled: working || nothingToApply, onclick: () => apply(on ? "wan" : "lan") }, working ? t("wan.applying") : s.armed === (on ? "wan" : "lan") ? t("dr.confirm") : t("wan.apply")),
+      on && (desired || live) ? h("button", { type: "button", class: "btn ghost", disabled: working, onclick: () => apply("lan") }, s.armed === "lan" ? t("dr.confirm") : t("wan.revert")) : null,
       dirty ? h("button", { type: "button", class: "btn ghost", onclick: () => { s.dirty = false; s.on = desired; s.loaded = false; ctx.touch(); } }, t("wan.cancel")) : null),
     h("hr", { class: "sep" }),
     h("h4", {}, t("wan.guide")),

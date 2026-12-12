@@ -8,6 +8,10 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **The PPPoE test no longer refuses while the box is connecting.** It now waits for the running connection (up to 25 seconds) and tests that one, instead of showing "the box is already dialing". The result is one clean message in your language with the next step; the technical log is tucked under "Technical details".
+- **Switching to PPPoE or back to LAN now shows live progress.** A step list (saving and stopping the old session, restarting, dialing, getting an address, checking the internet) with a spinner, the buttons stay locked while it works, and it ends with a clear success or failure message.
+
 ## [0.6.4] — 2026-12-12
 
 Added:
