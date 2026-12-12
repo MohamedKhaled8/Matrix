@@ -2401,6 +2401,12 @@ class Gateway:
         #    clients never ride a dead VPN into a blackhole).
         await self._timed("_sync_vpn_share", self._sync_vpn_share())
 
+        # 7a. Guest VLAN (cache-gated; a no-op while the feature is off).
+        try:
+            await self._timed("_sync_guest_vlan", self._sync_guest_vlan())
+        except Exception:  # noqa: BLE001 — an optional feature never stalls a tick
+            log.exception("guest VLAN sync failed")
+
         # 7b. UPnP / NAT-PMP (idempotent + cheap while off).
         try:
             await self._timed("_sync_upnp", self._sync_upnp())
@@ -2954,6 +2960,22 @@ class Gateway:
                                     str(kw.get("proto", "")), int(kw.get("port", 0)))
             return await self.upnp_payload(await self._sync_upnp())
         return await self.upnp_payload()
+
+    def _lan_networks(self) -> list[str]:
+        from quota.nftables import resolve_local_networks
+        return resolve_local_networks(self.cfg.engine, self.cfg.dhcp)
+
+    async def _sync_guest_vlan(self) -> dict[str, object]:
+        """Reconcile the guest VLAN with the saved config (also the API's
+        immediate apply). Returns ``{ok, error}``."""
+        if not hasattr(self, "guest_vlan"):
+            from quota.guest_vlan import GuestVlan
+            self.guest_vlan = GuestVlan(run=self._ip_run)
+        cfg = await self.service.get_guest_vlan_config(self._lan_networks())
+        ok = await asyncio.to_thread(
+            self.guest_vlan.apply, cfg,
+            getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port)
+        return {"ok": ok, "error": self.guest_vlan.last_error}
 
     async def _sync_vpn_share(self) -> None:
         """Reconcile the VPN-share policy routing with the dashboard switch.
@@ -3539,6 +3561,8 @@ def main() -> None:
                          vpn_status_getter=gateway._vpn_status,
                          dnslog_health_getter=gateway._dnslog_health,
                          wan_renew=gateway._renew_wan_ip,
+                         guest_vlan_sync=gateway._sync_guest_vlan,
+                         lan_networks_getter=gateway._lan_networks,
                          lan_binding_repair=lambda: gateway._reconcile_lan_bindings("manual"),
                          shaping_state_getter=gateway._shaping_state,
                          stop_new_sync=gateway._apply_stop_new_now,

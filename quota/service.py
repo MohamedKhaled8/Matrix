@@ -1625,6 +1625,32 @@ class QuotaService:
     #: bound: any longer interval is allowed.
     WAN_RENEW_MIN_MINUTES = 5
 
+    async def get_guest_vlan_config(self, lan_networks: list[str] | None = None
+                                    ) -> dict[str, Any]:
+        """Saved guest-VLAN config, normalized (defaults when never set or when a
+        stored value is no longer valid, so a bad row never breaks a tick)."""
+        from quota import guest_vlan as gv
+        raw = await self.db.get_setting(gv.SETTING_KEY, "")
+        try:
+            return gv.normalize(json.loads(raw) if raw else {}, lan_networks)
+        except (ValueError, TypeError):
+            return gv.normalize({})
+
+    async def set_guest_vlan_config(self, body: dict[str, Any],
+                                    lan_networks: list[str] | None = None
+                                    ) -> dict[str, Any]:
+        """Validate + persist the guest VLAN (``ValueError`` on bad input)."""
+        from quota import guest_vlan as gv
+        cfg = gv.normalize(body, lan_networks)
+        was = (await self.get_guest_vlan_config()).get("enabled")
+        await self.db.set_setting(gv.SETTING_KEY, json.dumps(cfg))
+        if cfg["enabled"] != bool(was):
+            await self.db.add_event(
+                "Guest VLAN %s (id %d, %s)" % (
+                    "enabled" if cfg["enabled"] else "disabled",
+                    cfg["vlan_id"], gv.subnet_of(cfg)), "info")
+        return cfg
+
     async def get_wan_renew_config(self) -> dict[str, Any]:
         """Current WAN auto-renew settings + the last renewal time (ISO or "").
         Only reads the saved config for the WAN tab — the schedule itself only

@@ -1,0 +1,169 @@
+"""Guest VLAN (issue #113): validation, rendered rules, idempotent apply, API."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.app import create_app
+from quota import db as _db
+from quota import guest_vlan as gv
+from quota.engine import SnapshotHolder
+from quota.service import QuotaService
+
+
+def _cfg(**kw):
+    base = {"enabled": True, "vlan_id": 20, "gateway_ip": "10.255.1.1", "prefix": 24}
+    base.update(kw)
+    return gv.normalize(base, ["192.168.2.0/24"])
+
+
+def test_defaults_and_pool():
+    c = _cfg()
+    assert gv.subnet_of(c) == "10.255.1.0/24"
+    assert c["pool_start"] == "10.255.1.50" and c["pool_end"] == "10.255.1.250"
+    assert not gv.normalize({})["enabled"]          # off unless asked
+
+
+@pytest.mark.parametrize("bad", [
+    {"vlan_id": 1}, {"vlan_id": 4095}, {"vlan_id": "x"}, {"prefix": 8},
+    {"prefix": 31}, {"gateway_ip": "8.8.8.8"}, {"gateway_ip": "nope"},
+    {"gateway_ip": "10.255.1.0"}, {"gateway_ip": "192.168.2.9"},
+    {"pool_start": "10.255.2.5", "pool_end": "10.255.2.9"},
+    {"pool_start": "10.255.1.9", "pool_end": "10.255.1.5"},
+    {"pool_start": "10.255.1.1", "pool_end": "10.255.1.9"},
+])
+def test_invalid_configs_rejected(bad):
+    with pytest.raises(ValueError):
+        _cfg(**bad)
+
+
+def test_ruleset_isolates_guest():
+    r = gv.nft_ruleset(_cfg(), 8080)
+    assert 'iifname "qvlan20" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter drop' in r
+    assert 'oifname "qvlan20" ct state new counter drop' in r
+    assert 'iifname "qvlan20" meta nfproto ipv6 counter drop' in r
+    assert "tcp dport { 53, 8080 } accept" in r and "udp dport { 53, 67 } accept" in r
+    assert 'ip saddr 10.255.1.0/24 oifname != "qvlan20" masquerade' in r
+    assert r.startswith("table inet quota_guest_vlan\ndelete table")
+
+
+def test_dnsmasq_fragment_is_minimal():
+    f = gv.dnsmasq_fragment(_cfg())
+    assert "interface=qvlan20" in f
+    assert "dhcp-range=set:guestvlan,10.255.1.50,10.255.1.250,255.255.255.0,2h" in f
+    assert "option:router,10.255.1.1" in f and "option:dns-server,10.255.1.1" in f
+
+
+class FakeHost:
+    """Records commands; models the VLAN link, nft table and dnsmasq state."""
+
+    def __init__(self, dnsmasq_ok=True):
+        self.cmds, self.links, self.table, self.dnsmasq_ok = [], {}, False, dnsmasq_ok
+
+    def __call__(self, argv):
+        self.cmds.append(argv)
+        if argv[:4] == ["ip", "-d", "-o", "link"]:
+            vid = self.links.get(argv[-1])
+            return (0, f"3: {argv[-1]}: vlan protocol 802.1Q id {vid}") if vid else (1, "")
+        if argv[:3] == ["ip", "link", "add"]:
+            self.links[argv[argv.index("name") + 1]] = int(argv[-1])
+        if argv[:3] == ["ip", "link", "del"]:
+            self.links.pop(argv[3], None)
+        if argv[:2] == ["nft", "-f"]:
+            self.table = True
+        if argv[:3] == ["nft", "delete", "table"]:
+            self.table = False
+        if argv[:3] == ["nft", "list", "table"]:
+            return (0, "") if self.table else (1, "")
+        if argv[:2] == ["systemctl", "is-active"]:
+            return (0, "") if self.dnsmasq_ok else (3, "")
+        return 0, ""
+
+    def count(self, prefix):
+        return sum(1 for c in self.cmds if c[:len(prefix)] == prefix)
+
+
+def _mgr(tmp_path, host):
+    return gv.GuestVlan(run=host, dnsmasq_path=tmp_path / "g.conf", nft_path=tmp_path / "g.nft")
+
+
+def test_apply_then_noop_then_remove(tmp_path):
+    host, cfg = FakeHost(), _cfg()
+    m = _mgr(tmp_path, host)
+    assert m.apply(cfg, "eth0", 8080)
+    assert host.links == {"qvlan20": 20} and host.table
+    assert (tmp_path / "g.conf").exists() and (tmp_path / "g.nft").exists()
+    assert host.count(["systemctl", "restart", "dnsmasq"]) == 1
+    host.cmds.clear()
+    assert m.apply(cfg, "eth0", 8080)               # healthy second run: nothing changes
+    assert host.count(["nft", "-f"]) == 0 and host.count(["ip", "addr"]) == 0
+    assert host.count(["systemctl", "restart", "dnsmasq"]) == 0
+    assert m.apply({**cfg, "enabled": False}, "eth0", 8080)   # disable = clean removal
+    assert not host.links and not host.table and not (tmp_path / "g.conf").exists()
+    host.cmds.clear()
+    assert m.apply({**cfg, "enabled": False}, "eth0", 8080)   # and stays a no-op
+    assert host.cmds == []
+
+
+def test_disabled_gateway_touches_nothing(tmp_path):
+    host = FakeHost()
+    assert _mgr(tmp_path, host).apply(gv.normalize({}), "eth0", 8080)
+    assert host.count(["ip", "link", "add"]) == 0 and host.count(["nft", "-f"]) == 0
+    assert host.count(["systemctl", "restart", "dnsmasq"]) == 0
+
+
+def test_rolls_back_when_dnsmasq_will_not_start(tmp_path):
+    host = FakeHost(dnsmasq_ok=False)
+    m = _mgr(tmp_path, host)
+    assert not m.apply(_cfg(), "eth0", 8080)
+    assert not (tmp_path / "g.conf").exists()       # household DHCP/DNS kept (rule 5)
+    assert "rolled back" in m.last_error
+
+
+def test_vlan_id_change_recreates_link(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    m.apply(_cfg(), "eth0", 8080)
+    m.apply(_cfg(vlan_id=30), "eth0", 8080)
+    assert host.links == {"qvlan20": 20, "qvlan30": 30} or host.links.get("qvlan30") == 30
+
+
+def test_unknown_parent_is_an_error_not_a_crash(tmp_path):
+    m = _mgr(tmp_path, FakeHost())
+    assert not m.apply(_cfg(), "", 8080)
+    assert m.last_error
+
+
+def _run(coro):
+    return asyncio.new_event_loop().run_until_complete(coro)
+
+
+def test_api_round_trip_and_device_membership(tmp_path):
+    database = _db.Database(tmp_path / "vlan.db")
+    service = QuotaService(database, timezone="Africa/Cairo")
+    _run(database.connect())
+    calls = []
+
+    async def sync():
+        calls.append(1)
+        return {"ok": True, "error": ""}
+
+    app = create_app(database, service, SnapshotHolder(), guest_vlan_sync=sync,
+                     lan_networks_getter=lambda: ["192.168.2.0/24"])
+    with TestClient(app) as c:
+        assert c.get("/api/network/guest-vlan").status_code == 401
+        c.post("/api/login", json={"password": "admin"})
+        r = c.get("/api/network/guest-vlan")
+        assert r.status_code == 200 and r.json()["enabled"] is False
+        r = c.post("/api/network/guest-vlan", json={"enabled": True, "vlan_id": 20,
+                   "gateway_ip": "10.255.1.1", "prefix": 24})
+        assert r.status_code == 200, r.text
+        assert r.json()["subnet"] == "10.255.1.0/24" and calls
+        bad = c.post("/api/network/guest-vlan", json={"enabled": True, "vlan_id": 20,
+                     "gateway_ip": "192.168.2.1", "prefix": 24})
+        assert bad.status_code == 400 and "overlaps" in bad.text
+        assert c.get("/api/network/guest-vlan").json()["gateway_ip"] == "10.255.1.1"
+    _run(database.close())

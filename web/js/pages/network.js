@@ -6,14 +6,14 @@ import { openDialog } from "../components/dialog.js";
 import { toast } from "../components/toast.js";
 
 let macArmed = "";
-const net = { cfg: null, guest: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
+const net = { cfg: null, guest: null, vlan: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
 const macDraft = { allow: "", deny: "" };
-let draft = null, gdraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
+let draft = null, gdraft = null, vdraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
 
 async function load(ctx, force) {
   if (net.loading || (!force && net.cfg && Date.now() - net.at < 30000)) return;
   net.loading = true;
-  try { const [cfg, leases, macs, guest, vouchers] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers")]); net.cfg = cfg; net.guest = guest; gdraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
+  try { const [cfg, leases, macs, guest, vouchers, vlan] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers"), api.get("/api/network/guest-vlan").catch(() => null)]); net.cfg = cfg; net.guest = guest; net.vlan = vlan; gdraft = null; vdraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
   catch { net.failAt = Date.now(); } finally { net.loading = false; ctx.touch(); }
 }
 
@@ -34,6 +34,11 @@ export default function network(ctx) {
   const gfield = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(gdraft[key] ?? 0), oninput: (e) => { gdraft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const gsave = run(async () => { const b = {}; if (gdraft.quota_gb > 0) b.quota_gb = gdraft.quota_gb; if (gdraft.limit >= 1) b.limit = Math.round(gdraft.limit); b.speed_limit_mbps = gdraft.speed_limit_mbps; await gpost(b); });
+  const v = net.vlan;
+  if (v && !vdraft) vdraft = { enabled: !!v.enabled, vlan_id: v.vlan_id, gateway_ip: v.gateway_ip, prefix: v.prefix, pool_start: v.pool_start, pool_end: v.pool_end };
+  const vfield = (label, key, type, hint) => h("div", { class: "field" }, h("label", {}, label),
+    h("input", { class: "input" + (type === "number" ? "" : " ltr"), type, spellcheck: "false", value: String(vdraft[key] ?? ""), oninput: (e) => { vdraft[key] = type === "number" ? (+e.target.value || 0) : e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
+  const vsave = run(async () => { const r = await api.post("/api/network/guest-vlan", { ...vdraft }); if (r.error) throw new Error(r.error); }, t("n.saved"));
   const field = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(draft[key] ?? 0), oninput: (e) => { draft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const row = (title, sub, on, fn) => h("div", { class: "row-sw", style: { padding: "12px 0" } }, h("div", {}, h("b", {}, title), h("span", {}, sub)), sw(on, title, fn));
@@ -182,6 +187,15 @@ export default function network(ctx) {
         h("div", {}, h("div", { class: "form-row" }, gfield(t("n.guest.quota"), "quota_gb"), gfield(t("n.guest.speed"), "speed_limit_mbps", t("n.guest.speed.h"))),
           h("div", { class: "form-row", style: { "margin-top": "12px" } }, gfield(t("n.guest.max"), "limit", t("n.guest.max.h"))),
           h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: gsave }, t("n.save")))))),
+    v ? h("section", { class: "card c12" },
+      h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.vlan")), h("span", { class: "sub" }, t("n.vlan.d"))), chip(v.enabled ? (v.error ? "warn" : "ok") : "", v.enabled ? (v.error ? t("n.vlan.err") : t("n.st.on")) : t("n.st.off"))),
+      h("div", { class: "warnbox", style: { "margin-bottom": "14px" } }, t("n.vlan.hw")),
+      v.error ? h("div", { class: "warnbox", style: { "margin-bottom": "14px" } }, v.error) : null,
+      row(t("n.vlan.on"), t("n.vlan.on.d"), vdraft.enabled, () => { vdraft.enabled = !vdraft.enabled; ctx.touch(); }),
+      h("div", { class: "form-row", style: { "margin-top": "12px" } }, vfield(t("n.vlan.id"), "vlan_id", "number"), vfield(t("n.vlan.gw"), "gateway_ip", "text"), vfield(t("n.vlan.prefix"), "prefix", "number")),
+      h("div", { class: "form-row", style: { "margin-top": "12px" } }, vfield(t("n.vlan.start"), "pool_start", "text", t("n.vlan.pool.h")), vfield(t("n.vlan.end"), "pool_end", "text")),
+      v.enabled ? h("div", { class: "kv", style: { margin: "12px 0 0" } }, h("div", {}, h("span", { class: "k" }, t("n.vlan.subnet")), h("span", { class: "v mono" }, v.subnet)), h("div", {}, h("span", { class: "k" }, t("n.vlan.devs")), h("span", { class: "v" }, num(v.devices || 0, 0)))) : null,
+      h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: vsave }, t("n.save")))) : null,
     vouchersPanel(), macCard("allow"), macCard("deny"), h("datalist", { id: "qm-macs2" }, [...known].map(([m, n]) => h("option", { value: m }, n))),
     h("section", { class: "card c12" },
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.leases")), h("span", { class: "sub" }, t("n.leases.d"))), h("button", { type: "button", class: "btn primary sm", onclick: leaseDialog }, icon("plus", 15), t("n.leases.new"))),

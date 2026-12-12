@@ -69,7 +69,7 @@ export default function people(ctx) {
         const dCls = "drow" + (dIsUnassigned ? " is-unassigned" : dIsOff ? " is-off" : "");
         return h("div", { class: dCls },
           h("button", { type: "button", class: "d-main", onclick: () => openDev(u, x) }, h("span", { class: "d-ic" }, icon(devIcon(x), 16)),
-            h("span", {}, h("span", { class: "d-name" }, x.name || x.mac, x.bypass || u.exempt_quota ? chip("ok", t("pp.tag.unl")) : null, x.vpn_bypass_effective ?? x.vpn_bypass ? chip("accent", t("pp.tag.vpn")) : null), h("span", { class: "d-meta" }, h("span", { class: "mono" }, iso(x.mac)), x.ip ? h("span", { class: "mono" }, iso(x.ip)) : null))),
+            h("span", {}, h("span", { class: "d-name" }, x.name || x.mac, x.bypass || u.exempt_quota ? chip("ok", t("pp.tag.unl")) : null, x.vpn_bypass_effective ?? x.vpn_bypass ? chip("accent", t("pp.tag.vpn")) : null, x.vlan ? chip("", `VLAN ${x.vlan}`) : null), h("span", { class: "d-meta" }, h("span", { class: "mono" }, iso(x.mac)), x.ip ? h("span", { class: "mono" }, iso(x.ip)) : null))),
           h("div", { class: "d-use" }, h("div", { class: "c-num" }, h("b", {}, `${num(x.device_used_gb)} ${t("common.gb")}`), h("span", {}, u.allowance_gb > 0 ? `${num((x.device_used_gb / u.allowance_gb) * 100, 0)}%` : "")),
             bar(u.allowance_gb > 0 ? (x.device_used_gb / u.allowance_gb) * 100 : 0), netLine(x.device_used_gb, x.lan_used_gb)),
           h("div", { class: "d-live" }, x.connected ? [h("span", {}, "↓ ", h("b", {}, fmtBps(lv?.down_bps || 0))), h("span", {}, "↑ ", h("b", {}, fmtBps(lv?.up_bps || 0)))] : h("span", {}, t("pp.st.offline"))),

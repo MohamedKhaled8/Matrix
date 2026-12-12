@@ -192,6 +192,17 @@ class BundleUpdate(BaseModel):
     bundle_source: Optional[str] = None
 
 
+class GuestVlanUpdate(BaseModel):
+    """Guest VLAN settings (validated again by ``quota.guest_vlan.normalize``)."""
+
+    enabled: bool = False
+    vlan_id: int = 20
+    gateway_ip: str = "10.255.1.1"
+    prefix: int = 24
+    pool_start: str = ""
+    pool_end: str = ""
+
+
 class GuestUpdate(BaseModel):
     #: Turn guest mode on/off (new devices become guests while on).
     enabled: Optional[bool] = None

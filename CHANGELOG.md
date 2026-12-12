@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **Guest VLAN: a separate guest network that reaches the internet but not your LAN.** In **Network** → *Guest VLAN* you set a VLAN id, a subnet and a DHCP range. Guests on that VLAN get their own addresses and DNS, can browse the internet, and cannot reach any device on your LAN, the router's admin page or anything else on a private address; only DNS, DHCP, ping and the dashboard page that serves the waiting page are answered by the gateway. Vouchers and guest mode work as before, and People & devices shows a **VLAN** tag on devices that sit on it. It needs a VLAN-aware switch and access points that tag the guest WiFi with the VLAN id. Guests are counted against their quota, but per-person speed limits do not apply on the guest VLAN yet, and it is IPv4 only. With the switch off, nothing changes (issue #113).
+
 Fixed:
 - **Renewing the PPPoE IP no longer re-dials while the old session is still closing.** The box now waits until the old dial has really exited before dialing again, so the ISP does not see a second, dead session.
 - **The WAN "Apply now" button is only active when there is something to apply.** In LAN mode with no changes it used to stay clickable, and the "pending change" notice stuck after you flipped the switch back.

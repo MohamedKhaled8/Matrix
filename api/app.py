@@ -49,7 +49,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallBanRequest, FirewallConfigUpdate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
-                         GuestUpdate, GuestVoucherCreate, GuestVoucherRedeem,
+                         GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
                          HistoryDelete,
                          LoginRequest, LoginSettingsUpdate, MacListsUpdate,
                          MilestoneNotify, MilestoneDailyPlan,
@@ -369,6 +369,8 @@ def create_app(
     vpn_status_getter: Optional[Callable[[], dict]] = None,
     dnslog_health_getter: Optional[Callable[[], dict]] = None,
     wan_renew: Optional[Callable[[], object]] = None,
+    guest_vlan_sync: Optional[Callable[[], object]] = None,
+    lan_networks_getter: Optional[Callable[[], list[str]]] = None,
     shaping_state_getter: Optional[Callable[[], dict]] = None,
     active_ips_getter: Optional[Callable[[], Optional[set[str]]]] = None,
     stop_new_sync: Optional[Callable[[], object]] = None,
@@ -905,6 +907,11 @@ def create_app(
             }
 
         devices_view: list[dict[str, Any]] = []
+        from quota import guest_vlan as _gv
+        try:
+            _vlan_cfg = await service.get_guest_vlan_config()
+        except Exception:  # noqa: BLE001
+            _vlan_cfg = {"enabled": False}
         allow_set = set(await database.get_mac_list("allow"))
         deny_set = set(await database.get_mac_list("deny"))
         # Internet schedules: which devices are off by schedule right now.
@@ -937,6 +944,10 @@ def create_app(
                 ipv6_direct=dev_mac in direct_macs,
                 lan_usage=lan_by_device.get(d.id))
             dev_view["daily_share_gb"] = float(d.daily_share_gb or 0.0)
+            # which VLAN the device sits on (0 = the main LAN)
+            dev_view["vlan"] = (int(_vlan_cfg["vlan_id"])
+                                if _gv.in_subnet(dev_view.get("ip") or "", _vlan_cfg)
+                                else 0)
             dcap = (daily.get(d.user_id) or {}).get("device_caps", {}).get(d.id)
             if dcap is not None:
                 dev_view["daily_cap_gb"] = round(dcap, 3)
@@ -3609,6 +3620,39 @@ def create_app(
                 "limit": await service.guest_limit(),
                 "speed_limit_mbps": await service.guest_speed_limit_mbps(),
                 "stop_new": await service.stop_new_connections()}
+
+    # -- Guest VLAN (issue #113) ------------------------------------------------
+
+    def _vlan_lan_nets() -> list[str]:
+        try:
+            return list(lan_networks_getter()) if lan_networks_getter else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def _guest_vlan_payload(error: str = "") -> dict[str, Any]:
+        from quota import guest_vlan as gv
+        cfg = await service.get_guest_vlan_config(_vlan_lan_nets())
+        leases = [l for l in await database.list_leases()
+                  if l.ip and gv.in_subnet(l.ip, cfg)]
+        return {**cfg, "subnet": gv.subnet_of(cfg),
+                "interface": gv.iface_name(cfg["vlan_id"]),
+                "devices": len(leases), "error": error}
+
+    @app.get("/api/network/guest-vlan", dependencies=[Depends(_require_auth)])
+    async def get_guest_vlan() -> dict[str, Any]:
+        return await _guest_vlan_payload()
+
+    @app.post("/api/network/guest-vlan", dependencies=[Depends(_require_auth)])
+    async def set_guest_vlan(body: GuestVlanUpdate) -> dict[str, Any]:
+        try:
+            await service.set_guest_vlan_config(body.model_dump(), _vlan_lan_nets())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        err = ""
+        if guest_vlan_sync is not None:
+            res = await guest_vlan_sync()
+            err = "" if res.get("ok") else str(res.get("error") or "apply failed")
+        return await _guest_vlan_payload(err)
 
     # -- Guest vouchers --------------------------------------------------------
 
