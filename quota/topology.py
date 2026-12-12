@@ -228,6 +228,15 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
                 return ln[-200:]
         return ""
 
+    # The ISP keeps hanging the session up and the dial re-connects over and
+    # over (live box: connected, "Modem hangup" 30 s later, new session). That
+    # is almost always a second dialer on the same username (the router not in
+    # bridge mode, or another box) kicking this one, so waiting never helps.
+    hangups = sum(1 for lw in low if "modem hangup" in lw
+                  or "connection terminated" in lw)
+    if hangups >= 2 and not (link_up and ppp_ip and internet):
+        return {"stage": "session", "code": "flapping",
+                "detail": last("modem hangup", "connection terminated")}
     if link_up and ppp_ip and not is_cgnat(ppp_ip):
         if internet:
             return {"stage": "ok", "code": "ok", "detail": ""}

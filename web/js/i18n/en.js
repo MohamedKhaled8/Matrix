@@ -872,6 +872,7 @@ export default {
   "wan.diag.no-nic": "The network card chosen for PPPoE was not found. Check the card name in the WAN card field.",
   "wan.diag.auth-failed": "The ISP refused the username/password. Fix them in the fields above and press Apply now.",
   "wan.diag.stalled": "The session started and then dropped. The ISP probably still holds the old session: wait 2-3 minutes without pressing anything, the box re-dials by itself.",
+  "wan.diag.flapping": "The ISP keeps dropping the session and the box reconnects over and over. This almost always means a SECOND device is dialing with the same username — usually the router is not in bridge mode (turn off its PPPoE/WAN dial), or the same account is used on another box. Waiting will not fix it.",
   "wan.diag.no-session": "No PPPoE session yet and no clear error in the log. Use Test PPPoE connection for the exact reason.",
   "wan.diag.cgnat": "The ISP gave a dead address (100.64.x.x) because it still sees another session on this username. Make sure the router is not dialing too, then wait 2-3 minutes.",
   "wan.diag.no-internet": "The line has an address but nothing reaches the internet (route or DNS). Wait a minute; if it stays, Revert to LAN and check the ISP.",

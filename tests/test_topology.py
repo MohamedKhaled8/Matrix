@@ -348,3 +348,14 @@ def test_diagnose_pppoe_names_the_failing_stage():
     assert diagnose_pppoe(True, "197.1.2.3", False)["stage"] == "internet"
     assert diagnose_pppoe(True, "197.1.2.3", True)["code"] == "ok"
     assert diagnose_pppoe(False, "", False, "")["code"] == "no-session"
+
+
+def test_diagnose_pppoe_flags_repeated_isp_hangups():
+    """Live box: connected, 'Modem hangup' 30 s later, re-connected with a new
+    session — another dialer on the same username is kicking this one."""
+    journal = ("PPP session is 42690\nModem hangup\nConnection terminated.\n"
+               "Sent PADT\nPPP session is 7065\n")
+    d = diagnose_pppoe(True, "10.1.2.3", False, journal)
+    assert (d["stage"], d["code"]) == ("session", "flapping")
+    # a healthy line is never called flapping, even with old hangups in the log
+    assert diagnose_pppoe(True, "10.1.2.3", True, journal)["code"] == "ok"
