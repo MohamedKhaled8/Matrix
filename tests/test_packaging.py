@@ -616,7 +616,8 @@ def test_rpm_obsoletes_the_old_package_and_restarts_after_its_erase():
     assert re.search(r"^Obsoletes:\s+quota-manager < 0\.6\.0$", text, re.M)
     # the old package's %preun stops + disables the service after our %post ran
     post = text.split("%posttrans", 1)[1].split("%postun", 1)[0]
-    assert "systemctl enable quota-gateway" in post and "systemctl start quota-gateway" in post
+    assert "systemctl enable netrex" in post and "systemctl start netrex" in post
+    assert "systemctl enable quota-gateway" in post, "an unmigrated old unit still answers to the old name"
 
 
 def test_arch_package_keeps_its_pacman_name_so_old_updaters_can_upgrade_it():
@@ -640,11 +641,29 @@ def test_every_asset_is_named_netrex_but_installs_to_the_old_path():
     assert 'mkdir -p dist "$STAGE/DEBIAN" "$STAGE/opt/quota-manager"' in build
 
 
-def test_gateway_unit_is_reachable_as_netrex_service():
-    """`systemctl status netrex` works through an alias; the unit file itself
-    keeps the name quota-gateway (older package scripts stop/start it by name)."""
+def test_gateway_unit_is_netrex_service_with_the_old_name_as_alias():
+    """The real unit is netrex.service; quota-gateway stays as an alias so old
+    package scripts (`systemctl stop quota-gateway`) keep working, and an old
+    real quota-gateway.service file is replaced on update."""
     text = _read(REPO / "scripts" / "setup_gateway_kali.sh")
-    unit = text.split("cat > /etc/systemd/system/quota-gateway.service <<EOF", 1)[1].split("\nEOF\n", 1)[0]
-    assert "Alias=netrex.service" in unit.split("[Install]", 1)[1]
-    assert "systemctl enable quota-gateway" in text, "the alias link is created by enabling the unit"
+    unit = text.split("cat > /etc/systemd/system/netrex.service <<EOF", 1)[1].split("\nEOF\n", 1)[0]
+    assert "Alias=quota-gateway.service" in unit.split("[Install]", 1)[1]
+    assert "systemctl enable netrex" in text, "the alias link is created by enabling the unit"
     assert "Description=Netrex gateway" in unit
+    # migration: the old real unit file is dropped BEFORE the new unit is enabled
+    assert text.index("rm -f /etc/systemd/system/quota-gateway.service") < \
+        text.index("systemctl enable netrex")
+    prerm = _read(PACKAGING / "DEBIAN" / "prerm")
+    assert "netrex" in prerm and "quota-gateway" in prerm, "stop/disable under both names"
+
+
+def test_netrex_gpg_is_the_same_public_key_as_the_old_file_name():
+    """The key is published under the new name AND the old one (old install
+    commands and old apt sources use quota-manager.gpg)."""
+    new = REPO / "netrex.gpg"
+    assert new.is_file(), "netrex.gpg must be committed at the repo root"
+    assert new.read_bytes() == PUBLIC_KEY.read_bytes(), "same key, same bytes"
+    apt = _read(APT_WORKFLOW)
+    assert "netrex.gpg" in apt and "quota-manager.gpg" in apt
+    for readme in ("README.md", "README_AR.md"):
+        assert "Netrex/netrex.gpg" in _read(REPO / readme)

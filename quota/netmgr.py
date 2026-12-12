@@ -42,6 +42,7 @@ from typing import Callable, Optional
 import yaml
 
 from core import config as cfg_mod
+from quota.service_name import service_name
 from core.config import atomic_write_text
 from quota import db as _db
 from quota.lan_interface import LanRequest, LanSelection, resolve_lan
@@ -141,7 +142,7 @@ class TopologyManager:
     * ``run_command(cmd, env) -> (returncode, stdout)`` — runs the applier
       (default: a subprocess; tests: a fake).
     * ``spawn_restart() -> None`` — schedules the detached self-restart
-      (default: a background ``systemctl restart quota-gateway`` after ~2 s;
+      (default: a background ``systemctl restart netrex`` after ~2 s;
       tests: a no-op flag setter).
     * ``addr_cmd() -> str`` — ``ip -o -4 addr show`` output for uplink
       discovery (tests: canned output).
@@ -190,7 +191,7 @@ class TopologyManager:
         # Detached (new session) so the restart survives this process being
         # killed by systemd. The 2 s delay lets the HTTP/WS responses flush
         # before the gateway goes down.
-        subprocess.Popen(["sh", "-c", "sleep 2 && systemctl restart quota-gateway"],
+        subprocess.Popen(["sh", "-c", f"sleep 2 && systemctl restart {service_name()}"],
                          start_new_session=True)
 
     def _default_addr_cmd(self) -> str:

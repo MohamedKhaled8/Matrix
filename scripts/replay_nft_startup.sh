@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Quota Manager — nftables startup replay (diagnostic)
+#  Netrex — nftables startup replay (diagnostic)
 # ---------------------------------------------------------------------------
 #  A box where the journal reads "nftables engine unavailable: nft add
 #  failed: Error: No symbol type information" tells you a command failed, but
@@ -14,7 +14,7 @@
 #    quota_arp_lock) for a clean slate, then rebuilds them exactly as the
 #    engine does. No other kernel state is touched.
 #  * Does NOT restart the app. After the replay: `systemctl restart
-#    quota-gateway` to re-arm the real engine.
+#    netrex` to re-arm the real engine.
 #  * Ends with gw_blocked flushed (empty = box internet free), matching the
 #    state the engine's start() leaves behind — the toggle test just proves
 #    the command parses, it must not leave the box cut off.

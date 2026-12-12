@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Factory reset of the gateway database (System > Power > Factory reset).
 
-Runs OUTSIDE the app, started by ``systemd-run`` while ``quota-gateway`` is
+Runs OUTSIDE the app, started by ``systemd-run`` while the ``netrex`` service is
 stopped, so nothing else has the database open. Standard library only: it is
 executed as a plain script (``python3 factory_reset.py --db PATH``), not
 imported from the package.
 
-Steps: stop quota-gateway -> back the database up next to it
-(``backups/quota-<time>.db``) -> wipe -> start quota-gateway. The app
+Steps: stop netrex -> back the database up next to it
+(``backups/quota-<time>.db``) -> wipe -> start netrex. The app
 re-creates every default on start (admin password ``admin``, bundle, ...).
 
 What survives:
@@ -105,6 +105,12 @@ def reset_database(db_path: str, keep_users: bool = False) -> dict[str, list[str
     return {"cleared": cleared, "kept": kept}
 
 
+def _service() -> str:
+    """``netrex`` (the unit; ``quota-gateway`` is its alias); an install that has
+    not run setup since the rename only knows the old name."""
+    return "netrex" if os.path.exists("/etc/systemd/system/netrex.service") else "quota-gateway"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--db", required=True)
@@ -112,7 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cred-dir", default="/etc/quota-gateway/smb-credentials",
                     help="network-folder logins, removed with the shares")
     args = ap.parse_args(argv)
-    subprocess.run(["systemctl", "stop", "quota-gateway"], check=False)
+    svc = _service()
+    subprocess.run(["systemctl", "stop", svc], check=False)
     try:
         backup = backup_database(args.db)
         print(f"[factory-reset] backup: {backup}")
@@ -124,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[factory-reset] cleared {', '.join(result['cleared']) or '-'}; "
               f"kept {', '.join(result['kept']) or 'network settings only'}")
     finally:
-        subprocess.run(["systemctl", "start", "quota-gateway"], check=False)
+        subprocess.run(["systemctl", "start", svc], check=False)
     return 0
 
 

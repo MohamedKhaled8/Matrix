@@ -104,10 +104,10 @@ Works on **Debian, Kali and Ubuntu** (apt), **Fedora** (rpm), **Arch / Manjaro**
 ```bash
 sudo apt-get update
 sudo install -d /etc/apt/keyrings
-curl -fsSL https://UserJoo9.github.io/Netrex/quota-manager.gpg | \
-  sudo gpg --dearmor -o /etc/apt/keyrings/quota-manager.gpg
-echo "deb [signed-by=/etc/apt/keyrings/quota-manager.gpg] https://UserJoo9.github.io/Netrex stable main" | \
-  sudo tee /etc/apt/sources.list.d/quota-manager.list
+curl -fsSL https://UserJoo9.github.io/Netrex/netrex.gpg | \
+  sudo gpg --dearmor -o /etc/apt/keyrings/netrex.gpg
+echo "deb [signed-by=/etc/apt/keyrings/netrex.gpg] https://UserJoo9.github.io/Netrex stable main" | \
+  sudo tee /etc/apt/sources.list.d/netrex.list
 sudo apt-get update
 sudo apt-get install netrex
 ```
@@ -157,7 +157,7 @@ ping -c2 192.168.1.1           # your router; around 1 ms on a cable, several ms
 sudo nft list counters | grep -A2 q_up_192_168_2   # bytes grow while a phone browses
 ```
 
-The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart quota-gateway`.
+The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart netrex`.
 
 **Devices have no internet for 2-3 minutes after the VM or the computer restarts?** The service is up, but the bridge on the Windows side takes a while to come back. These VMware settings fix or reduce it:
 
@@ -308,7 +308,7 @@ Don't just copy `quota.db` with `cp` while the gateway runs: recent changes may 
 | A computer has no internet and shows under *Unmanaged devices* | It uses a **manually typed IP**. Set it to obtain an IP **automatically (DHCP)**; to keep one fixed address, reserve it for that device in the dashboard instead |
 | Running in a VM: devices connect but no internet, counters stay 0 | The VM is bridged to Wi-Fi. Bridge it to the **Ethernet** card (see [virtual machine](#windows--mac-virtual-machine)) |
 | Install says "no installation candidate" | Run `sudo apt-get update` first |
-| Everything stopped after a reboot | `sudo systemctl enable --now quota-gateway` |
+| Everything stopped after a reboot | `sudo systemctl enable --now netrex` |
 | Forgot the password | Ask in an issue, or see the developer guide below |
 | Speed limits do nothing | Network page → turn shaping on and enter your real line speed |
 

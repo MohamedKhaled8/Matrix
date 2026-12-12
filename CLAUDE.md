@@ -1,4 +1,4 @@
-# CLAUDE.md — working guide for QuotaManager
+# CLAUDE.md — working guide for Netrex
 
 Read this BEFORE changing anything. It tells you what owns what, where a change
 belongs, and which mistakes already cost a real outage. Deep technical detail lives in
@@ -9,10 +9,13 @@ belongs, and which mistakes already cost a real outage. Deep technical detail li
 
 The user-facing name is **Netrex** (UI, titles, READMEs, release notes, TOTP issuer,
 passkey display name). Internal identifiers deliberately KEEP the old name so
-existing installs and the apt repo keep working: `/opt/quota-manager`, services
-`quota-gateway`/`quota-wan-ppp`, `/etc/quota-gateway`, `/var/lib/quota-gateway`, nft
-tables `quota_*`, the apt key `quota-manager.gpg`, apt `Origin`/`Label: Quota Manager`
-(changing them makes apt refuse the repo), and the passkey `USER_ID`. Don't rename those.
+existing installs and the apt repo keep working: `/opt/quota-manager`, the service
+`quota-wan-ppp`, `/etc/quota-gateway`, `/var/lib/quota-gateway`, nft tables `quota_*`,
+the published key file `quota-manager.gpg` (also published as `netrex.gpg`, same bytes), apt
+`Origin`/`Label: Quota Manager` (changing them makes apt refuse the repo), and the passkey
+`USER_ID`. Don't rename those. The gateway service is `netrex.service` with
+`Alias=quota-gateway.service` (old package scripts use the old name; the setup script
+migrates an old real unit file; app code uses `quota/service_name.py`).
 **Packages and release assets ARE named `netrex`** since 0.6.0 (`netrex_<v>_all.deb`, ...);
 the deb/rpm metadata declares `quota-manager` as replaced (Breaks/Replaces, Obsoletes; the
 Arch pacman package keeps the name `quota-manager`, only its file is `netrex-*`) and the apt repo also carries a tiny transitional `quota-manager`
@@ -221,9 +224,9 @@ and `tests/test_packaging.py` guard repo hygiene — read their failure messages
 ## 8. Deployment & operating
 
 - Deploy = copy the project folder to the server (not the `.asc` private key) and
-  `sudo systemctl restart quota-gateway`. Updates must self-apply; if you catch yourself
+  `sudo systemctl restart netrex`. Updates must self-apply; if you catch yourself
   writing "re-run the setup script", move that logic into the app (rule 8).
-- Logs: `journalctl -u quota-gateway`; app log in `logs/`. Useful checks:
+- Logs: `journalctl -u netrex`; app log in `logs/`. Useful checks:
   `nft list table inet quota_gateway`, `nft list chain inet quota_gateway forward`,
   `systemctl is-active dnsmasq`, `ip rule`, `ip route show table 200`.
 - Symptoms → first suspect: "Packet engine is off" = an nft command failed at start/sync

@@ -1,12 +1,16 @@
 # Changelog
 
-All notable changes to **Quota Manager**, newest first — written in plain
+All notable changes to **Netrex** (formerly Quota Manager), newest first — written in plain
 language: what changed and how it affects you.
 
 _(For developers: versions live in `quota/version.py`; a release tag must
 match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
+
+Changed:
+- **More of the old Quota Manager name is now Netrex.** The background service is now called `netrex` (`sudo systemctl status netrex`, `journalctl -u netrex`); the old name `quota-gateway` keeps working as a shortcut, and the update switches your box over by itself, with nothing to do. The commands shown in the dashboard (factory reset, turn off) and the README now use `netrex`, and the apt key is published as `netrex.gpg` (the old `quota-manager.gpg` stays for existing installs). Where the OpenWrt installer places the app and its service is renamed too; an existing OpenWrt install is moved to the new service name when you re-run the installer.
+- Your settings, data, folders (`/etc/quota-gateway`, `/var/lib/quota-gateway`) and signed-update checks are unchanged.
 
 ## [0.6.3] — 2026-12-11
 
