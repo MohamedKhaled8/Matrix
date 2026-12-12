@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Quota Manager — turn the whole gateway off (System > Power in the dashboard)
+#  Netrex — turn the whole gateway off (System > Power in the dashboard)
 # ---------------------------------------------------------------------------
 #  Stops AND disables everything the gateway runs, so it stays off after a
 #  reboot, and removes the kernel rules the app leaves in place on a normal
 #  stop (nftables tables incl. the ARP gateway-lock, tc shaping). Started by
 #  the app through `systemd-run`, a few seconds after the API answers, so it
-#  outlives quota-gateway.service.
+#  outlives netrex.service.
 #
-#  Turn it back on:   sudo systemctl enable --now dnsmasq quota-gateway
+#  Turn it back on:   sudo systemctl enable --now dnsmasq netrex
 #  (WAN mode also:    sudo systemctl enable --now quota-wan-ppp)
 #
 #  Usage: gateway_off.sh [poweroff]
 # ===========================================================================
 set -u
 
-log() { echo "[gateway-off] $*"; logger -t quota-gateway-off "$*" 2>/dev/null || true; }
+log() { echo "[gateway-off] $*"; logger -t netrex-off "$*" 2>/dev/null || true; }
 
 [ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
 
 log "turning the gateway off"
-for unit in quota-wan-ppp dnsmasq quota-gateway; do
+for unit in quota-wan-ppp dnsmasq netrex quota-gateway; do
     systemctl disable --now "$unit" >/dev/null 2>&1 && log "stopped + disabled $unit"
 done
 

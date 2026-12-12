@@ -36,6 +36,6 @@ echo "== tc AFTER"; for d in "$NIC" eth0 ifb0 ifb1; do echo "--- $d"; tc -s clas
 echo "== tcp retrans / listen overflow"; nstat -az TcpRetransSegs TcpExtListenOverflows TcpExtTCPTimeouts 2>&1
 echo "== conntrack drops"; conntrack -S 2>&1 | head -5; dmesg | grep -i -E "conntrack|table full|drop" | tail -5
 echo "== sing-box sockets (top)"; ss -tin state established 2>/dev/null | head -40
-echo "== sing-box log tail"; journalctl -u quota-gateway -n 60 --no-pager 2>&1 | grep -i -E "sing|vpn|error|warn|timeout|reset" | tail -30
-echo "== quota-gateway shaping log"; journalctl -u quota-gateway -n 400 --no-pager 2>&1 | grep -i -E "shap|tc |ifb|cake|vpn" | tail -30
+echo "== sing-box log tail"; journalctl -u netrex -n 60 --no-pager 2>&1 | grep -i -E "sing|vpn|error|warn|timeout|reset" | tail -30
+echo "== netrex shaping log"; journalctl -u netrex -n 400 --no-pager 2>&1 | grep -i -E "shap|tc |ifb|cake|vpn" | tail -30
 echo DONE; echo "send: $OUT"

@@ -3,16 +3,18 @@
 #   sh install_openwrt.sh
 # OpenWrt 25.12+ replaced opkg with apk; 22.03-24.10 still use opkg. This
 # detects which one the router has, installs the dependencies, fetches the code
-# into /opt/QuotaManager, installs the Python deps (no dev/test packages) and
+# into /opt/Netrex (an existing /opt/QuotaManager install keeps its folder), installs the Python deps (no dev/test packages) and
 # registers the procd service.
 set -eu
 
-APP_DIR=/opt/QuotaManager
+APP_DIR=/opt/Netrex
+# An install made before the rename keeps working in its old folder.
+[ -d /opt/Netrex ] || { [ -d /opt/QuotaManager ] && APP_DIR=/opt/QuotaManager; }
 REPO=https://github.com/UserJoo9/Netrex.git
 PKGS="python3 python3-pip nftables kmod-nft-core ip-full dnsmasq-full git git-http ca-bundle"
 
-log() { echo "[quota-manager] $*"; }
-die() { echo "[quota-manager] ERROR: $*" >&2; exit 1; }
+log() { echo "[netrex] $*"; }
+die() { echo "[netrex] ERROR: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 
@@ -48,8 +50,14 @@ else
 fi
 rm -f /tmp/qm-req.txt
 
-cp "$APP_DIR/scripts/netrex.openwrt" /etc/init.d/quota-manager
-chmod +x /etc/init.d/quota-manager
-/etc/init.d/quota-manager enable
-/etc/init.d/quota-manager restart || /etc/init.d/quota-manager start
+# The service used to be called quota-manager: stop and remove that script.
+if [ -f /etc/init.d/quota-manager ]; then
+    /etc/init.d/quota-manager stop 2>/dev/null || true
+    /etc/init.d/quota-manager disable 2>/dev/null || true
+    rm -f /etc/init.d/quota-manager
+fi
+cp "$APP_DIR/scripts/netrex.openwrt" /etc/init.d/netrex
+chmod +x /etc/init.d/netrex
+/etc/init.d/netrex enable
+/etc/init.d/netrex restart || /etc/init.d/netrex start
 log "done. Dashboard: http://<router-ip>:8080"

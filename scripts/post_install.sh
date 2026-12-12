@@ -1,5 +1,5 @@
 #!/bin/bash
-# Quota Manager post-install — shared by EVERY installer (deb postinst, rpm %post,
+# Netrex post-install — shared by EVERY installer (deb postinst, rpm %post,
 # Arch .INSTALL, the generic tarball's install.sh). Usage:
 #     bash /opt/quota-manager/scripts/post_install.sh <deb|rpm|arch|tarball>
 #
@@ -15,10 +15,10 @@
 set -euo pipefail
 
 APP_DIR=/opt/quota-manager
-SERVICE=quota-gateway
+SERVICE=netrex
 CONF_DIR=/etc/quota-gateway
 
-log() { echo "[quota-manager] $*"; }
+log() { echo "[netrex] $*"; }
 
 # Which installer called us (deb | rpm | arch | tarball). The updater reads this
 # marker to pick the right release asset for the next update.
@@ -93,12 +93,12 @@ if [ "$pip_ok" != 1 ]; then
 fi
 if [ "$pip_ok" != 1 ]; then
     echo "" >&2
-    echo "[quota-manager] ERROR: SETUP IS NOT FINISHED." >&2
-    echo "[quota-manager] The Python dependencies could not be downloaded from pypi.org" >&2
-    echo "[quota-manager] (no internet, or pypi.org is unreachable from this machine)." >&2
-    echo "[quota-manager] Quota Manager will NOT start until this is completed." >&2
-    echo "[quota-manager] Connect this machine to the internet, then run:" >&2
-    echo "[quota-manager]     sudo bash $APP_DIR/scripts/post_install.sh ${1:-}" >&2
+    echo "[netrex] ERROR: SETUP IS NOT FINISHED." >&2
+    echo "[netrex] The Python dependencies could not be downloaded from pypi.org" >&2
+    echo "[netrex] (no internet, or pypi.org is unreachable from this machine)." >&2
+    echo "[netrex] Netrex will NOT start until this is completed." >&2
+    echo "[netrex] Connect this machine to the internet, then run:" >&2
+    echo "[netrex]     sudo bash $APP_DIR/scripts/post_install.sh ${1:-}" >&2
     echo "" >&2
     exit 1
 fi
@@ -116,7 +116,9 @@ fi
 # NAT, dnsmasq, the ifb module, the app config and the systemd unit. It is
 # idempotent and refuses to run while the service is live. We stop it first so
 # an upgrade can re-run setup cleanly.
+# stop it under either name: an install from before the rename only knows quota-gateway
 systemctl stop "$SERVICE" 2>/dev/null || true
+systemctl stop quota-gateway 2>/dev/null || true
 
 # --- keep WAN mode across upgrades ------------------------------------------
 # The setup script regenerates config.yaml for the topology it is given
@@ -187,17 +189,18 @@ fi
 # service disabled (prerm disables it on upgrade): report it, but carry on and
 # still enable + start the gateway below.
 if ! APP_DIR="$APP_DIR" QUOTA_NO_APT=1 bash "$APP_DIR/scripts/setup_gateway_kali.sh"; then
-    echo "[quota-manager] WARNING: setup script reported an error - continuing; re-run" \
+    echo "[netrex] WARNING: setup script reported an error - continuing; re-run" \
          "'bash $APP_DIR/scripts/setup_gateway_kali.sh' and check the output" >&2
 fi
 systemctl daemon-reload 2>/dev/null || true
 
 log "enabling + starting $SERVICE"
-systemctl enable "$SERVICE" >/dev/null 2>&1 || true
-if systemctl start "$SERVICE" 2>/dev/null; then
-    log "quota-gateway started"
+# (a box whose setup could not write netrex.service still has the old unit)
+systemctl enable "$SERVICE" >/dev/null 2>&1 || systemctl enable quota-gateway >/dev/null 2>&1 || true
+if systemctl start "$SERVICE" 2>/dev/null || systemctl start quota-gateway 2>/dev/null; then
+    log "netrex started"
 else
-    echo "[quota-manager] WARNING: could not start quota-gateway — check 'journalctl -u quota-gateway'" >&2
+    echo "[netrex] WARNING: could not start netrex — check 'journalctl -u netrex'" >&2
 fi
 
 log "done. Dashboard: http://$(awk '/^[[:space:]]*gateway_ip:/{print $2}' "$CONF_DIR/config.yaml" 2>/dev/null || echo 192.168.2.1):8080"

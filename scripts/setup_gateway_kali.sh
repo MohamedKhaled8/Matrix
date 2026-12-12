@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Quota Manager — gateway setup for a Debian/Kali laptop (wired, one NIC)
+#  Netrex — gateway setup for a Debian/Kali laptop (wired, one NIC)
 # ---------------------------------------------------------------------------
 #  Run as root on the gateway laptop:
 #      sudo bash scripts/setup_gateway_kali.sh
@@ -179,8 +179,8 @@ PPP_IF="${WAN_IF:-$LAN_IF}"
 # --- 0. preflight ------------------------------------------------------------
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo bash scripts/setup_gateway_kali.sh)"
 pgrep -f "run\.py" >/dev/null 2>&1 && die \
-    "the Quota Manager app is RUNNING (run.py). Stop it first (systemctl stop \
-quota-gateway) — it owns the live nftables table and this script must not \
+    "the Netrex app is RUNNING (run.py). Stop it first (systemctl stop \
+netrex) — it owns the live nftables table and this script must not \
 reconfigure the network under it."
 [ -n "$LAN_IF" ] || die "could not auto-detect a wired (Ethernet) LAN interface \
 (candidates: $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | tr '\n' ' ')). \
@@ -227,7 +227,7 @@ fi
 log "[1/8] enabling IPv4 and IPv6 forwarding (Dual-Stack)"
 mkdir -p /etc/sysctl.d
 cat > /etc/sysctl.d/99-quota-gateway.conf <<EOF
-# Quota Manager gateway — Dual-Stack IPv4 + IPv6 & Flow Accounting
+# Netrex gateway — Dual-Stack IPv4 + IPv6 & Flow Accounting
 net.ipv4.ip_forward = 1
 net.netfilter.nf_conntrack_acct = 1
 net.ipv6.conf.all.disable_ipv6 = 0
@@ -574,7 +574,7 @@ chown dnsmasq:dnsmasq /var/lib/misc/dnsmasq.leases 2>/dev/null \
     || chown dnsmasq:nogroup /var/lib/misc/dnsmasq.leases 2>/dev/null || true
 if wan_mode; then
 cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Quota Manager gateway — WAN mode (no router on the LAN; the box dials PPPoE)
+# Netrex gateway — WAN mode (no router on the LAN; the box dials PPPoE)
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the AP's is disabled). Be
@@ -593,13 +593,13 @@ dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards
 no-resolv
 all-servers
 server=$UPSTREAM_DNS
-# Log new leases so Quota Manager can learn MAC<->IP bindings
+# Log new leases so Netrex can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
 else
 cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Quota Manager gateway
+# Netrex gateway
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the router's is disabled). Be
@@ -622,7 +622,7 @@ no-resolv
 all-servers
 server=$WAN_GATEWAY
 server=$UPSTREAM_DNS
-# Log new leases so Quota Manager can learn MAC<->IP bindings
+# Log new leases so Netrex can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
@@ -632,7 +632,7 @@ fi
 # client-alias ($CLIENT_IP) addresses. With bind-interfaces above, dnsmasq
 # must see those addresses at startup or it fails to bind and exits (no
 # Restart=), leaving DHCP+DNS dead until a manual start. Wait for the network
-# to be online before starting, like quota-gateway.service does.
+# to be online before starting, like netrex.service does.
 mkdir -p /etc/systemd/system/dnsmasq.service.d
 cat > /etc/systemd/system/dnsmasq.service.d/network-online.conf <<'EOF'
 [Unit]
@@ -659,7 +659,7 @@ fi
 CFG_HISTORY_LOG="${CFG_HISTORY_LOG:-/var/log/quota-dnsmasq.log}"
 mkdir -p "$CONF_DIR"
 cat > /etc/dnsmasq.d/quota-dnslog.conf <<EOF
-# Quota Manager — per-device browsing history (tailer: quota/dnslog.py)
+# Netrex — per-device browsing history (tailer: quota/dnslog.py)
 # Setup owns this file; quota-gateway.conf is the only one the scripts rewrite.
 log-queries=extra
 log-async=20
@@ -717,7 +717,7 @@ else
 fi
 cat > "$CONF_DIR/nftables.gateway.nft" <<EOF
 #!/usr/sbin/nft -f
-# Quota Manager gateway — client-subnet NAT (infrastructure).
+# Netrex gateway — client-subnet NAT (infrastructure).
 # The app adds per-device counters + the 'blocked' set in the SEPARATE table
 # 'inet quota_gateway' (q_up_<ip> / q_down_<ip>, dots->underscores). Forwarded
 # packets hit that table's forward hook before this postrouting NAT, so the
@@ -817,7 +817,7 @@ not installed — WAN mode cannot dial. Install the 'ppp' package, then re-run."
     # address or no PADO at all. lcp-echo-*: notice a dead session in ~60 s.
     if [ -n "$PPPOE_USER" ]; then
         cat > /etc/ppp/peers/quota-wan <<EOF
-# Quota Manager PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
+# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
 persist
@@ -844,7 +844,7 @@ EOF
         chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets
     else
         cat > /etc/ppp/peers/quota-wan <<EOF
-# Quota Manager PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
+# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
 persist
@@ -870,7 +870,7 @@ ISP lines reject. Set both and re-run to dial properly."
     if [ -n "$PPPD_BIN" ]; then
         cat > /etc/systemd/system/quota-wan-ppp.service <<EOF
 [Unit]
-Description=Quota Manager PPPoE WAN (dial $PPP_IF -> ppp0)
+Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
 Wants=network-online.target
 
@@ -1104,7 +1104,17 @@ AFTER_DEP="network-online.target nftables.service"
 if wan_mode; then
     AFTER_DEP="$AFTER_DEP quota-wan-ppp.service"
 fi
-cat > /etc/systemd/system/quota-gateway.service <<EOF
+# Old installs have a real quota-gateway.service. The unit is now netrex.service
+# and quota-gateway stays as an alias, so old package scripts and habits
+# (`systemctl restart quota-gateway`) keep working. Drop the old FILE first (an
+# alias cannot be created over a real unit); the alias link comes back when the
+# new unit is enabled below.
+if [ -f /etc/systemd/system/quota-gateway.service ] && [ ! -L /etc/systemd/system/quota-gateway.service ]; then
+    systemctl disable quota-gateway >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/quota-gateway.service
+    log "   old quota-gateway.service replaced by netrex.service (quota-gateway stays as an alias)"
+fi
+cat > /etc/systemd/system/netrex.service <<EOF
 [Unit]
 Description=Netrex gateway (accounting + quota enforcement)
 After=$AFTER_DEP
@@ -1123,17 +1133,16 @@ ${ADMIN_ENV_LINE}
 
 [Install]
 WantedBy=multi-user.target
-# `systemctl status netrex` / `journalctl -u netrex` work too. The unit file keeps
-# its old name (old package scripts stop/start quota-gateway by name); enabling
-# the unit below creates the netrex.service alias link.
-Alias=netrex.service
+# The old name keeps working: `systemctl status quota-gateway`, and old package
+# scripts that stop/start quota-gateway by name. Enabling the unit creates the link.
+Alias=quota-gateway.service
 EOF
 if [ -n "$ADMIN_PASSWORD" ]; then
-    chmod 600 /etc/systemd/system/quota-gateway.service
+    chmod 600 /etc/systemd/system/netrex.service
     log "   admin password seeded (systemd Environment, unit chmod 600)"
 fi
 systemctl daemon-reload
-systemctl enable quota-gateway >/dev/null 2>&1 || warn "could not enable quota-gateway.service"
+systemctl enable netrex >/dev/null 2>&1 || warn "could not enable netrex.service"
 
 # --- 8. info report -----------------------------------------------------------
 log "[8/8] done. Info report:"
@@ -1169,13 +1178,13 @@ if wan_mode; then
     echo "   3) A static-IP device now has NO second router to bypass to: its only"
     echo "      gateway is $CLIENT_IP, so every byte crosses the box (quota +"
     echo "      blocks apply to it like any DHCP device). Keep IPv6/RA off on the"
-    echo "      router/AP (Quota Manager is IPv4-only)."
+    echo "      router/AP (Netrex is IPv4-only)."
     echo "   4) The dashboard WAN tab shows ppp0 state and toggles back to 'lan'"
     echo "      (applies on the next restart). Reverting fully = router back to"
     echo "      routed mode + re-run this script WITHOUT QUOTA_TOPOLOGY=wan."
     echo "   5) Start the gateway + watch it come up:"
-    echo "        systemctl start quota-gateway"
-    echo "        journalctl -u quota-gateway -f"
+    echo "        systemctl start netrex"
+    echo "        journalctl -u netrex -f"
     echo "      Dashboard:  http://$CLIENT_IP:8080  (default password 'admin',"
     echo "      change it in Settings)."
 else
@@ -1194,7 +1203,7 @@ else
     echo "      (it is idempotent) so the unit picks up the venv interpreter."
     echo "   2) On the ROUTER: disable its DHCP server (leave WiFi + NAT on)."
     echo "      ALSO on the ROUTER: turn OFF IPv6 / Router Advertisement (RA) on"
-    echo "      the WiFi + LAN. Quota Manager counts and blocks IPv4 ONLY; the"
+    echo "      the WiFi + LAN. Netrex counts and blocks IPv4 ONLY; the"
     echo "      sysctl above only disables IPv6 on THIS laptop, which does NOT"
     echo "      stop the router handing IPv6 to WiFi clients. If the router/ISP is"
     echo "      dual-stack, client IPv6 traffic goes client->router->ISP and NEVER"
@@ -1214,8 +1223,8 @@ else
     echo "      filtering / client isolation on the router so unknown MACs are cut at"
     echo "      the router's own edge."
     echo "   4) Start the gateway:"
-    echo "        systemctl start quota-gateway"
-    echo "   5) Watch it come up:  journalctl -u quota-gateway -f"
+    echo "        systemctl start netrex"
+    echo "   5) Watch it come up:  journalctl -u netrex -f"
     echo "      Dashboard:  http://$CLIENT_IP:8080  (default password 'admin',"
     echo "      change it in Settings)."
     echo
