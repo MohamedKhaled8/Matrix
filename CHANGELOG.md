@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **Guest VLAN: a separate guest network that reaches the internet but not your LAN.** In **Network** → *Guest VLAN* you set a VLAN id, a subnet and a DHCP range. Guests on that VLAN get their own addresses and DNS, can browse the internet, and cannot reach any device on your LAN, the router's admin page or anything else on a private address; only DNS, DHCP, ping and the dashboard page that serves the waiting page are answered by the gateway. Vouchers and guest mode work as before, and People & devices shows a **VLAN** tag on devices that sit on it. It needs a VLAN-aware switch and access points that tag the guest WiFi with the VLAN id. Guests are counted against their quota, but per-person speed limits do not apply on the guest VLAN yet, and it is IPv4 only. With the switch off, nothing changes (issue #113).
+
 ## [0.6.3] — 2026-12-11
 
 **The first release with signed update checksums**: from now on the updater can verify what it downloads. Installs older than this version cannot verify it; update to 0.6.3 once and later updates are verified.

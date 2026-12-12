@@ -2744,6 +2744,7 @@ QuotaManager/
 │   │                         #   ip forwarding, ULA gateway address, nftables.conf, DNS routing
 │   ├── flows.py              # FlowSampler: conntrack byte deltas -> per-device top remote destinations
 │   │                         #   (+ dnsmasq reply IP->name cache, off-thread reverse DNS)
+│   ├── guest_vlan.py         # isolated guest VLAN (issue #113): qvlan<id> link, dnsmasq scope, inet quota_guest_vlan
 │   ├── ipv6_probe.py         # Ipv6Probe: ISP IPv6 reachability probe (600 s, hysteresis)
 │   ├── power_policy.py       # app-owned no-sleep policy: masks sleep targets + logind drop-in (engine.prevent_sleep)
 │   ├── ipv6_setup.py         # app-owned IPv6 host config: dnsmasq RA fragment, sysctl fragment,
@@ -2804,6 +2805,7 @@ QuotaManager/
     ├── test_new_ui.py        # dashboard at /, /ui/ redirect, no inline script/external URL, AR/EN key parity
     ├── test_flows.py         # live-traffic destination naming (DNS names, RDAP owners)
     ├── test_power_policy.py  # no-sleep self-heal (idempotent, same drop-in as the setup script)
+    ├── test_guest_vlan.py    # guest VLAN validation, rules, idempotent apply/removal, API
     ├── test_ipv6_setup.py    # dual-stack host setup (SLAAC/DHCPv6 on a ULA, NAT66)
     ├── test_ipv6_probe.py    # IPv6 reachability probe + fallback state
     ├── test_startup_health.py# startup self-heal (NAT table, sysctl forwarding, nftables config)
@@ -3258,3 +3260,18 @@ request whose cookie hashes to such a record, so nobody else learns about the la
 password change set the token to empty (not a takeover). The UI (`web/js/main.js`) asks `/api/me` on a 401
 and `boot()` and shows the notice on the sign-in screen (`login.replaced*` keys, en + ar).
 
+
+
+## Guest VLAN (issue #113)
+
+`quota/guest_vlan.py` owns one optional 802.1Q guest network. Config is JSON in the `guest_vlan`
+settings key (DB, rule 12), edited at `GET/POST /api/network/guest-vlan`, applied by
+`Gateway._sync_guest_vlan` (maintenance tick 7a + immediately after a save; cache-gated, no-op while
+off). It creates the link `qvlan<id>` on the LAN NIC (`cfg.shaping.interface`), the dnsmasq fragment
+`/etc/dnsmasq.d/quota-guest-vlan.conf` (one scope; dnsmasq is restarted only when the link or fragment
+changes and the fragment is rolled back if dnsmasq does not come up) and the app-owned table
+`inet quota_guest_vlan` (priority -110): guest -> RFC1918/link-local dropped, no NEW connection into
+the guest VLAN, guest IPv6 dropped, box input limited to DNS/DHCP/ping/the web port (waiting page),
+guest masquerade. The subnet must not overlap the LAN. **IPv4 only** (documented exception to rule 9).
+Usage counting works (per-IP counters follow the lease); `tc` shaping hangs off the LAN NIC and does
+not see tagged guest frames, so per-person speed limits do not apply there yet.
