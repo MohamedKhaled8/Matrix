@@ -673,3 +673,22 @@ def test_topology_manager_normalizes_crlf_on_apply():
         finally:
             _loop_run(database.close())
 
+
+
+def test_parse_pppoe_test_keeps_code_and_reuse():
+    from quota.netmgr import TopologyManager
+    out = ("RESULT=success\nCODE=reused\nLOCAL=10.1.1.2\nPEER=10.1.1.1\n"
+           "INTERNET=yes\nDETAIL=x\n")
+    r = TopologyManager._parse_pppoe_test(0, out)
+    assert r["ok"] and r["code"] == "reused" and r["internet"] is True
+    r = TopologyManager._parse_pppoe_test(0, "RESULT=link-down\nCODE=still-dialing\n")
+    assert not r["ok"] and r["code"] == "still-dialing"
+
+
+def test_test_script_waits_for_the_running_dial():
+    """The throwaway test must reuse/wait for quota-wan-ppp, not refuse."""
+    from pathlib import Path
+    sh = Path(__file__).resolve().parents[1].joinpath(
+        "scripts/test_pppoe.sh").read_text(encoding="utf-8")
+    assert "CODE=reused" in sh and "CODE=still-dialing" in sh
+    assert "WAIT for it" in sh

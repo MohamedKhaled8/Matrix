@@ -515,3 +515,64 @@ def test_wan_test_sends_the_wan_card():
     src = Path(__file__).resolve().parents[1].joinpath(
         "web/js/pages/internetWan.js").read_text(encoding="utf-8")
     assert "/api/wan/test\", { pppoe_user: s.user.trim(), pppoe_password: s.pass, wan_if: s.wanIf.trim() }" in src
+
+
+def _wan_js() -> str:
+    from pathlib import Path
+    return Path(__file__).resolve().parents[1].joinpath(
+        "web/js/pages/internetWan.js").read_text(encoding="utf-8")
+
+
+def test_wan_progress_phases_follow_real_status():
+    """The apply progress is read from /api/wan, never a timer: run the pure
+    phase function in node against realistic statuses."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not installed")
+    src = _wan_js()
+    m = re.search(r"export function progressPhase.*?\n}\n", src, re.S)
+    assert m, "progressPhase missing"
+    fn = m.group(0).replace("export ", "")
+    cases = [
+        ("wan", None, False, "restart"),
+        ("wan", {"topology": "lan"}, True, "restart"),
+        ("wan", {"topology": "wan", "ppp0": "down"}, True, "dial"),
+        ("wan", {"topology": "wan", "ppp0": "up", "ppp_ip": "", "internet": False}, True, "ip"),
+        ("wan", {"topology": "wan", "ppp0": "up", "ppp_ip": "10.1.1.1", "internet": False}, True, "net"),
+        ("wan", {"topology": "wan", "ppp0": "up", "ppp_ip": "10.1.1.1", "internet": True}, True, "done"),
+        ("lan", {"topology": "wan"}, True, "restart"),
+        ("lan", {"topology": "lan", "internet": False}, True, "back"),
+        ("lan", {"topology": "lan", "internet": True}, True, "done"),
+    ]
+    script = fn + "\n" + "\n".join(
+        f"console.log(progressPhase({json.dumps(t)},{json.dumps(w)},{json.dumps(r)}));"
+        for t, w, r, _ in cases)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                         check=True).stdout.split()
+    assert out == [c[3] for c in cases]
+
+
+def test_wan_test_message_is_clean_and_translated():
+    """No raw RESULT=/DETAIL= lines in the verdict; the technical log sits in a
+    collapsed details block; every key used exists in both languages."""
+    import re
+    from pathlib import Path
+    src = _wan_js()
+    assert "r.detail" not in src and "script_output" in src
+    root = Path(__file__).resolve().parents[1]
+    for lang in ("en", "ar"):
+        text = root.joinpath(f"web/js/i18n/{lang}.js").read_text(encoding="utf-8")
+        for key in ("wan.fix.still-dialing", "wan.t.reused", "wan.t.details",
+                    "wan.p.title.wan", "wan.p.title.lan", "wan.p.done.wan",
+                    "wan.p.dial", "wan.p.ip", "wan.p.net", "wan.p.timeout"):
+            assert re.search(rf'"{re.escape(key)}":', text), (lang, key)
+
+
+def test_wan_buttons_locked_while_working():
+    src = _wan_js()
+    assert "disabled: working || nothingToApply" in src
+    assert "s.testing ? h(" in src and "spin()" in src

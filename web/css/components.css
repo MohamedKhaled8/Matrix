@@ -430,3 +430,5 @@ details.field summary{cursor:pointer;font-weight:600;font-size:13px;margin-botto
 .mg-manual{display:flex;gap:8px;margin-top:12px}
 
 .est-note{margin:.5rem 0 0;font-size:.8rem;color:var(--muted,#8a94a6);line-height:1.5}
+
+.spin{display:inline-block;flex:none;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent,currentColor);border-radius:50%;animation:wanspin .8s linear infinite}@keyframes wanspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}

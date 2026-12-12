@@ -488,7 +488,7 @@ class TopologyManager:
         fields: dict[str, str] = {}
         for line in out.splitlines():
             key, sep, value = line.partition("=")
-            if sep and key in ("RESULT", "LOCAL", "PEER", "INTERNET", "DETAIL"):
+            if sep and key in ("RESULT", "CODE", "LOCAL", "PEER", "INTERNET", "DETAIL"):
                 fields[key] = value.strip()
         result = fields.get("RESULT", "error")
         if rc != 0 and result == "error":
@@ -497,6 +497,7 @@ class TopologyManager:
         internet = fields.get("INTERNET", "").strip().lower() == "yes"
         return {
             "status": result,
+            "code": fields.get("CODE", "").strip(),
             "ok": result == "success",
             "local_ip": fields.get("LOCAL", "").strip(),
             "peer_ip": fields.get("PEER", "").strip(),
