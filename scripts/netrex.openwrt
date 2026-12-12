@@ -1,26 +1,28 @@
 #!/bin/sh /etc/rc.common
-# /etc/init.d/quota-manager — OpenWrt procd service script for Netrex
+# /etc/init.d/netrex — OpenWrt procd service script for Netrex
 #
 # Easiest: sh scripts/install_openwrt.sh   (does all of this, apk or opkg)
 # Manual install:
-#   cp scripts/netrex.openwrt /etc/init.d/quota-manager
-#   chmod +x /etc/init.d/quota-manager
-#   /etc/init.d/quota-manager enable
-#   /etc/init.d/quota-manager start
+#   cp scripts/netrex.openwrt /etc/init.d/netrex
+#   chmod +x /etc/init.d/netrex
+#   /etc/init.d/netrex enable
+#   /etc/init.d/netrex start
 
 USE_PROCD=1
 START=95
 STOP=10
 
 PROG="/usr/bin/python3"
-APP_DIR="/opt/QuotaManager"
+APP_DIR="/opt/Netrex"
+# An install made before the rename keeps working in its old folder.
+[ -d "$APP_DIR" ] || { [ -d /opt/QuotaManager ] && APP_DIR="/opt/QuotaManager"; }
 # prefer the venv install_openwrt.sh creates (falls back to system python)
 [ -x "$APP_DIR/.venv/bin/python" ] && PROG="$APP_DIR/.venv/bin/python"
-PIDFILE="/var/run/quota-manager.pid"
+PIDFILE="/var/run/netrex.pid"
 
 start_service() {
     [ -d "$APP_DIR" ] || {
-        echo "QuotaManager directory not found at $APP_DIR" >&2
+        echo "Netrex directory not found at $APP_DIR" >&2
         return 1
     }
 

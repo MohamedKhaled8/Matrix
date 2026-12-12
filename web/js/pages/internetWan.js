@@ -6,7 +6,7 @@ import { api } from "../core/api.js";
 import { sw, chip } from "../components/ui.js";
 import { toast } from "../components/toast.js";
 
-const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "" };
+const s = { loaded: false, loading: false, failAt: 0, on: null, dirty: false, user: "", pass: "", wanIf: "", hasPass: false, msg: null, testing: false, applying: false, armed: "", autoRan: false, note: "", binding: null, bindingTimer: 0, repairing: false, repairError: "", applyError: "" };
 let armTimer = 0;
 
 async function load(ctx) {
@@ -60,32 +60,38 @@ export default function wanCard(ctx) {
 
   const runTest = async (auto) => {
     if (s.testing) return; s.testing = true; s.msg = { text: t(auto ? "wan.t.auto" : "wan.t.run") }; ctx.touch();
-    try { s.msg = verdict(await api.post("/api/wan/test", { pppoe_user: s.user.trim(), pppoe_password: s.pass })); }
+    try { s.msg = verdict(await api.post("/api/wan/test", { pppoe_user: s.user.trim(), pppoe_password: s.pass, wan_if: s.wanIf.trim() })); }
     catch (e) { s.msg = { ok: false, text: `${t("wan.t.err")}: ${e.message}` }; } finally { s.testing = false; ctx.touch(); }
   };
   if (!s.autoRan && s.loaded && !dirty && desired && !linkUp && w.ppp0 !== undefined) { s.autoRan = true; setTimeout(() => runTest(true), 0); }
 
   const apply = async (target) => {
     if (s.armed !== target) { arm(ctx, target); return; }
-    s.armed = ""; s.applying = true; ctx.touch();
+    s.armed = ""; s.applying = true; s.applyError = ""; ctx.touch();
     try {
       const body = { topology: target };
       if (target === "wan") { body.pppoe_user = s.user.trim(); body.pppoe_password = s.pass; body.wan_if = s.wanIf.trim(); }
       await api.post("/api/wan", body); s.dirty = false; s.pass = ""; s.note = t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan"); toast(s.note);
       setTimeout(() => { s.note = ""; ctx.touch(); }, 8000);
-    } catch (e) { s.dirty = false; toast(`${t("dr.failed")}: ${e.message}`, "bad"); }
+    } catch (e) { s.dirty = false; s.applyError = e.message; toast(`${t("dr.failed")}: ${String(e.message).split("\n")[0]}`, "bad"); }
     finally { s.applying = false; s.loaded = false; await ctx.refresh(); ctx.touch(); }
   };
   const warn = (which) => s.armed === which ? h("p", { class: "banner warn", role: "alert" }, t(which === "wan" ? "wan.warn.wan" : "wan.warn.lan")) : null;
   const banner = dirty ? t("wan.b.pending") : w.restart_scheduled ? t(desired ? "wan.b.rs.wan" : "wan.b.rs.lan")
     : pending ? t("wan.b.next").replace("{p}", w.pending).replace("{t}", w.topology)
     : desired ? t(linkUp ? "wan.b.up" : "wan.b.down") : "";
-  const dim = !dirty && desired && linkUp && w.internet === true;
+  // Nothing to apply: no edits, the switch matches the saved mode, and (in WAN) the line is healthy.
+  // A WAN box whose line is down keeps the button so the dial can be re-applied.
+  const nothingToApply = !dirty && on === desired && (!desired || (linkUp && w.internet === true));
+  const diag = desired && live && !dirty && w.ppp_diag && w.ppp_diag.code && w.ppp_diag.code !== "ok" ? w.ppp_diag : null;
 
   return h("section", { class: "card c12" },
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("wan.title")), h("span", { class: "sub" }, t("wan.sub"))),
       h("div", { style: { display: "flex", gap: "10px", "align-items": "center" } }, chip(live ? "warn" : "ok", live ? "WAN" : "LAN"), chip(linkUp ? "ok" : "", `ppp0 ${w.ppp0 || "n/a"}`))),
     banner ? h("p", { class: "banner " + (desired && !linkUp && !dirty ? "warn" : "info"), role: "status" }, banner) : null,
+    s.applyError ? h("div", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.apply.failed")), h("pre", { class: "wan-msg bad", style: { "white-space": "pre-wrap", direction: "ltr", "text-align": "start", "margin-top": "6px" } }, s.applyError)) : null,
+    diag ? h("p", { class: "banner warn", role: "alert" }, h("b", {}, t("wan.diag.stage." + diag.stage)), " — ", t("wan.diag." + diag.code),
+      diag.detail ? h("span", { class: "sub", style: { display: "block", "margin-top": "4px", direction: "ltr", "text-align": "start" } }, diag.detail) : null) : null,
     s.note ? h("p", { class: "sub" }, s.note) : null,
     h("div", { class: "kv", style: { margin: "6px 0 14px" } },
       h("div", {}, h("span", { class: "k" }, t("wan.k.source")), h("span", { class: "v" }, w.source === "dashboard" ? "dashboard" : "config.yaml")),
@@ -101,14 +107,15 @@ export default function wanCard(ctx) {
       h("div", {}, h("span", { class: "k" }, t("wan.lan.dhcp6")), h("span", { class: "v mono" }, binding.dhcp_v6 || "—")),
       h("div", {}, h("span", { class: "k" }, t("wan.lan.shaper")), h("span", { class: "v mono" }, binding.shaper || "—"))),
     bindingBad ? h("p", { class: "banner warn", role: "alert" },
-      bindingMismatch ? t("wan.lan.mismatch") : t("wan.lan.degraded.message")) : null,
+      bindingMismatch ? t("wan.lan.mismatch") : t("wan.lan.degraded.message"),
+      binding.reason ? h("span", { class: "sub", style: { display: "block", "margin-top": "4px", direction: "ltr", "text-align": "start" } }, binding.reason) : null) : null,
     s.repairError ? h("p", { class: "banner warn", role: "alert" }, s.repairError) : null,
     h("div", { class: "fa" }, h("button", { type: "button", class: "btn ghost sm",
       disabled: s.repairing, "aria-busy": String(s.repairing),
       onclick: () => repairLan(ctx) }, s.repairing ? t("wan.lan.repair.running")
         : t("wan.lan.repair.button"))),
     h("div", { class: "row-sw", style: { padding: "10px 0" } }, h("div", {}, h("b", {}, t("wan.mode")), h("span", {}, t("wan.mode.d"))),
-      sw(on, t("wan.mode"), () => { s.on = !s.on; s.dirty = true; s.armed = ""; ctx.touch(); })),
+      sw(on, t("wan.mode"), () => { s.on = !s.on; s.dirty = s.on !== desired; s.armed = ""; ctx.touch(); })),
     on ? h("div", { style: { display: "flex", "flex-direction": "column", gap: "12px", "margin-top": "6px" } },
       h("p", { class: "sub" }, t("wan.creds.d")),
       h("div", { class: "form-row" },
@@ -120,7 +127,7 @@ export default function wanCard(ctx) {
       h("p", { class: "sub" }, t("wan.t.h"))) : null,
     s.armed ? warn(s.armed) : null,
     h("div", { class: "fa", style: { "margin-top": "14px" } },
-      h("button", { type: "button", class: "btn " + (s.armed === (on ? "wan" : "lan") ? "danger" : "primary"), disabled: s.applying || (dim && on && desired), onclick: () => apply(on ? "wan" : "lan") }, s.applying ? t("wan.applying") : s.armed === (on ? "wan" : "lan") ? t("dr.confirm") : t("wan.apply")),
+      h("button", { type: "button", class: "btn " + (s.armed === (on ? "wan" : "lan") ? "danger" : "primary"), disabled: s.applying || nothingToApply, onclick: () => apply(on ? "wan" : "lan") }, s.applying ? t("wan.applying") : s.armed === (on ? "wan" : "lan") ? t("dr.confirm") : t("wan.apply")),
       on && (desired || live) ? h("button", { type: "button", class: "btn ghost", disabled: s.applying, onclick: () => apply("lan") }, s.armed === "lan" ? t("dr.confirm") : t("wan.revert")) : null,
       dirty ? h("button", { type: "button", class: "btn ghost", onclick: () => { s.dirty = false; s.on = desired; s.loaded = false; ctx.touch(); } }, t("wan.cancel")) : null),
     h("hr", { class: "sep" }),

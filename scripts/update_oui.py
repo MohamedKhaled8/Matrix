@@ -39,7 +39,7 @@ REGISTRIES = (
 )
 OUT = pathlib.Path(__file__).resolve().parent.parent / "quota" / "oui.txt"
 # IEEE rejects the default urllib user agent (HTTP 418); identify ourselves.
-_HEADERS = {"User-Agent": "QuotaManager/1.0 (offline OUI refresh)"}
+_HEADERS = {"User-Agent": "Netrex/1.0 (offline OUI refresh)"}
 
 
 def parse(text: str) -> list[tuple[str, str]]:

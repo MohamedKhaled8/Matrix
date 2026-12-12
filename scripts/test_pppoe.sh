@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Quota Manager — PPPoE connection test (called by the dashboard WAN tab)
+#  Netrex — PPPoE connection test (called by the dashboard WAN tab)
 # ---------------------------------------------------------------------------
 #  Dials the PPPoE line with the credentials typed into the WAN tab on a
 #  THROWAWAY interface (ppp200) and reports whether an internet connection is
@@ -78,7 +78,8 @@ trap cleanup EXIT
 # is either refused ("concurrency control") or, worse, accepted as a second
 # session that gets a dead 100.127.x address and can knock the real session
 # off. So when quota-wan-ppp already holds the line, test THAT link instead.
-if systemctl is-active --quiet quota-wan-ppp 2>/dev/null; then
+case "$(systemctl is-active quota-wan-ppp 2>/dev/null)" in active|activating|reloading) BOX_DIALING=1 ;; *) BOX_DIALING=0 ;; esac
+if [ "$BOX_DIALING" = 1 ]; then
     line="$(ip -o -4 addr show dev ppp0 2>/dev/null)" || true
     LIVE_LOCAL="$(echo "$line" | sed -n 's/.* inet \([0-9.]*\).*/\1/p')"
     LIVE_PEER="$(echo "$line" | sed -n 's/.* peer \([0-9.]*\).*/\1/p')"

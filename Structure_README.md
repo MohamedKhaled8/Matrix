@@ -3,9 +3,10 @@
 > **Naming.** The project was called *Quota Manager* until the Netrex rename.
 > Only user-facing names changed. Every internal identifier keeps the old name
 > on purpose: `/opt/quota-manager`, the
-> `quota-gateway` / `quota-wan-ppp` services, `/etc/quota-gateway`,
+> `quota-wan-ppp` service, `/etc/quota-gateway`,
 > `/var/lib/quota-gateway`, the `quota_*` nftables tables, the
-> apt key file `quota-manager.gpg` and the signing key itself, the apt
+> signing key itself (the public key is published as `netrex.gpg` AND, byte-identical,
+> as `quota-manager.gpg` for old installs and updaters), the apt
 > `Origin`/`Label: Quota Manager` (apt refuses a repo whose Origin/Label changed
 > without `--allow-releaseinfo-change`), and the passkey `USER_ID` (changing it
 > orphans registered passkeys). The updater tries `UserJoo9/Netrex` first and
@@ -27,9 +28,11 @@
 > (`packaging/DEBIAN/transitional.control.template`, built in `apt-repo.yml`, never a
 > release asset: old updaters take the first `.deb`). `packaging/ci/smoke.sh` installs the
 > real 0.5.11 package and upgrades it in Debian, Ubuntu, Fedora and Arch containers.
-> The systemd unit keeps its file name `quota-gateway.service` and has `Alias=netrex.service`
-> (the setup script runs `systemctl enable quota-gateway` on every install/update, which
-> creates the alias link; old package scripts stop/start the old name).
+> The systemd unit is `netrex.service` with `Alias=quota-gateway.service`: the setup
+> script replaces an old real `quota-gateway.service` file and enables `netrex` on every
+> install/update, which creates the alias link, so old package scripts (that stop/start
+> `quota-gateway`) keep working. App code picks the unit name with
+> `quota/service_name.py` (`netrex`, or `quota-gateway` on a box that has not run setup yet).
 > `apt-get upgrade` keeps the new dependency back; the documented command is
 > `apt-get install netrex`.
 
@@ -143,7 +146,7 @@ automatically by the `.deb`'s `postinst`):
 - **nftables NAT** — `inet quota_nat`, a masquerade rule covering the client
   subnet. **The app's table (`inet quota_gateway`) is created by `run.py`
   itself at startup** — the setup script never touches it.
-- **systemd** — a `quota-gateway` unit (`Restart=always`, auto-start).
+- **systemd** — a `netrex` unit (alias `quota-gateway`) (`Restart=always`, auto-start).
 
 The script is idempotent and refuses to run while the app is live.
 
@@ -417,7 +420,7 @@ latest/changelog, a failure stores the error, and both survive restarts so the
 box never re-notifies. A newer version flips the dashboard's update banner.
 Auto-install (when enabled) downloads the `.deb` and runs `apt-get install`
 under a **transient systemd unit** (`systemd-run --unit=quota-update-install`)
-because the package's `prerm` stops the `quota-gateway` service — a plain child
+because the package's `prerm` stops the `netrex` service — a plain child
 `apt-get` would die with the cgroup. The whole call is behind a try/except so a
 network failure never stalls a tick. See [Software updates](#software-updates)
 below.
@@ -2597,7 +2600,7 @@ sets a session cookie. The dashboard client uses the same endpoints.
 | POST | `/api/wan/renew` | renew the WAN public IP NOW (the WAN-tab Restart button): restarts the `quota-wan-ppp` PPPoE dial via the gateway's wired `wan_renew` callback → the ISP hands the new session a fresh public IP. Returns `{restarted, state: active\|inactive\|unknown, detail}`. **409** while ppp0 is down ("nothing to renew into") or WAN mode isn't active; **503** when no callback is wired (degraded boot); 500 on a raising callback. Internet drops for a few seconds while ppp0 re-dials |
 | POST | `/api/wan/renew-config` | set the auto-renew schedule: `{"enabled", "minutes"}` — `minutes` is **clamped to a 5-minute floor** (no upper bound, every renewal drops internet briefly), stored under `wan_ip_renew_enabled`/`wan_ip_renew_minutes`/`wan_ip_renew_last`; returns `{enabled, minutes, last}` |
 | POST | `/api/system/off` | turn the whole gateway off (System → Power): `{"poweroff": bool}` → `quota/power.py` schedules `scripts/gateway_off.sh` via `systemd-run --on-active=3` (so it outlives this service), which stops + disables `quota-wan-ppp`, `dnsmasq`, `quota-gateway`, deletes the `quota_gateway`/`quota_firewall`/`quota_nat` tables and the tc qdiscs, and optionally powers the machine off. Back on: `sudo systemctl enable --now dnsmasq quota-gateway`. 500 when `systemd-run`/the script is missing |
-| POST | `/api/system/restart` | `{"machine": bool}` → `quota/power.py::schedule_restart`: `systemd-run --on-active=3 systemctl restart quota-gateway` (or `systemctl reboot`) |
+| POST | `/api/system/restart` | `{"machine": bool}` → `quota/power.py::schedule_restart`: `systemd-run --on-active=3 systemctl restart netrex` (or `systemctl reboot`) |
 | POST | `/api/system/factory-reset` | `{"keep_users": bool, "confirm": "RESET"}` (422 without the exact word) → `systemd-run` runs `quota/factory_reset.py` (stdlib only, run as a script): stop service → backup to `<db dir>/backups/quota-<time>.db` → delete rows from every table (keep `users`, `devices`, `static_leases`, bundle + usage tables with `keep_users`) and every setting except the network ones (`topology*`, `pppoe_*`, `wan_if`; plus login/TLS keys with `keep_users`) → remove `/etc/quota-gateway/smb-credentials` → start service |
 | GET | `/api/schedules` | `{schedules: [{id, name, enabled, users, devices, windows, skip_dates, paused_until, device_count, state: {active, until_ts, paused, skipped_today, next_start_ts, next_end_ts}}], sites, now_ts, utc_offset_min}` |
 | POST / PUT / DELETE | `/api/schedules`, `/api/schedules/{id}` | `{name, enabled, users, devices, windows: [{days, start, end}], skip_dates}` validated by `quota/schedules.py` (422 bad input, 404 unknown id); returns the list above and programs the kernel at once |
@@ -2745,6 +2748,7 @@ QuotaManager/
 │   ├── flows.py              # FlowSampler: conntrack byte deltas -> per-device top remote destinations
 │   │                         #   (+ dnsmasq reply IP->name cache, off-thread reverse DNS)
 │   ├── uplinks.py            # backup uplink failover (issue #112): per-line DNS probe, metric-5 default route
+│   ├── guest_vlan.py         # isolated guest VLAN (issue #113): qvlan<id> link, dnsmasq scope, inet quota_guest_vlan
 │   ├── ipv6_probe.py         # Ipv6Probe: ISP IPv6 reachability probe (600 s, hysteresis)
 │   ├── power_policy.py       # app-owned no-sleep policy: masks sleep targets + logind drop-in (engine.prevent_sleep)
 │   ├── ipv6_setup.py         # app-owned IPv6 host config: dnsmasq RA fragment, sysctl fragment,
@@ -2806,6 +2810,7 @@ QuotaManager/
     ├── test_flows.py         # live-traffic destination naming (DNS names, RDAP owners)
     ├── test_power_policy.py  # no-sleep self-heal (idempotent, same drop-in as the setup script)
     ├── test_uplinks.py       # backup uplink config, failover/failback state machine, API
+    ├── test_guest_vlan.py    # guest VLAN validation, rules, idempotent apply/removal, API
     ├── test_ipv6_setup.py    # dual-stack host setup (SLAAC/DHCPv6 on a ULA, NAT66)
     ├── test_ipv6_probe.py    # IPv6 reachability probe + fallback state
     ├── test_startup_health.py# startup self-heal (NAT table, sysctl forwarding, nftables config)
@@ -3275,3 +3280,17 @@ already configured on the host. Failover = ONE route `default via <gw> dev <back
 kernel footprint, and NAT is unchanged (the masquerade is not tied to an output interface). Events go
 to the Activity log. Not in stage 1: PPPoE as the second line (the firewall/shaping/UPnP code still
 names `ppp0` literally) and load balancing. A restart mid-failover adopts the existing route.
+
+## Guest VLAN (issue #113)
+
+`quota/guest_vlan.py` owns one optional 802.1Q guest network. Config is JSON in the `guest_vlan`
+settings key (DB, rule 12), edited at `GET/POST /api/network/guest-vlan`, applied by
+`Gateway._sync_guest_vlan` (maintenance tick 7a + immediately after a save; cache-gated, no-op while
+off). It creates the link `qvlan<id>` on the LAN NIC (`cfg.shaping.interface`), the dnsmasq fragment
+`/etc/dnsmasq.d/quota-guest-vlan.conf` (one scope; dnsmasq is restarted only when the link or fragment
+changes and the fragment is rolled back if dnsmasq does not come up) and the app-owned table
+`inet quota_guest_vlan` (priority -110): guest -> RFC1918/link-local dropped, no NEW connection into
+the guest VLAN, guest IPv6 dropped, box input limited to DNS/DHCP/ping/the web port (waiting page),
+guest masquerade. The subnet must not overlap the LAN. **IPv4 only** (documented exception to rule 9).
+Usage counting works (per-IP counters follow the lease); `tc` shaping hangs off the LAN NIC and does
+not see tagged guest frames, so per-person speed limits do not apply there yet.

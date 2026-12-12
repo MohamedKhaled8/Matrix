@@ -112,10 +112,10 @@
 ```bash
 sudo apt-get update
 sudo install -d /etc/apt/keyrings
-curl -fsSL https://UserJoo9.github.io/Netrex/quota-manager.gpg | \
-  sudo gpg --dearmor -o /etc/apt/keyrings/quota-manager.gpg
-echo "deb [signed-by=/etc/apt/keyrings/quota-manager.gpg] https://UserJoo9.github.io/Netrex stable main" | \
-  sudo tee /etc/apt/sources.list.d/quota-manager.list
+curl -fsSL https://UserJoo9.github.io/Netrex/netrex.gpg | \
+  sudo gpg --dearmor -o /etc/apt/keyrings/netrex.gpg
+echo "deb [signed-by=/etc/apt/keyrings/netrex.gpg] https://UserJoo9.github.io/Netrex stable main" | \
+  sudo tee /etc/apt/sources.list.d/netrex.list
 sudo apt-get update
 sudo apt-get install netrex
 ```
@@ -152,7 +152,7 @@ ping -c2 192.168.1.1           # الراوتر؛ حوالي 1ms بالكابل 
 sudo nft list counters | grep -A2 q_up_192_168_2   # الـ bytes بتزيد وموبايل بيتصفح
 ```
 
-الكارت بيتلاقى أوتوماتيك (اللي عليه `192.168.2.1`)، فلو اسمه مختلف زي `ens34` عادي. بعد ما تغيّر شبكة الآلة شغّل `sudo systemctl restart quota-gateway`.
+الكارت بيتلاقى أوتوماتيك (اللي عليه `192.168.2.1`)، فلو اسمه مختلف زي `ens34` عادي. بعد ما تغيّر شبكة الآلة شغّل `sudo systemctl restart netrex`.
 
 **الأجهزة بتفضل من غير إنترنت دقيقتين أو تلاتة بعد ريستارت الآلة أو الكمبيوتر؟** الخدمة بتكون شغالة، بس الـ bridge في ناحية ويندوز بياخد وقت يرجع. إعدادات VMware دي بتحل المشكلة أو بتقلّلها:
 
@@ -248,6 +248,7 @@ http://192.168.2.1:8080
 | **الناس والأجهزة** | إضافة أشخاص، نقل أجهزة، شحن جيجا، حدود السرعة، حظر أو فصل |
 | **الحصة** | حجم الباقة، يوم التجديد، باقات الشحن |
 | **الشبكة** | خط إنترنت احتياطي بتبديل تلقائي، وضع الضيف، قواعد الأجهزة الجديدة، حجز العناوين، قوائم السماح والحظر |
+| **الشبكة** | شبكة ضيوف منفصلة (VLAN)، وضع الضيف، قواعد الأجهزة الجديدة، حجز العناوين، قوائم السماح والحظر |
 | **الإنترنت** | حالة الخط، الـ IP العام، وضع PPPoE المباشر، الدخول من بعيد بـ Tailscale |
 | **الأمان** | الفايروول، حجب الإعلانات والمحتوى، UPnP، HTTPS |
 | **VPN** | إضافة سيرفرات واختيار مين يعدّي من الـ VPN |
@@ -325,7 +326,7 @@ sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.d
 | كمبيوتر مفيش عليه إنترنت وظاهر في *أجهزة غير مُدارة* | بيستخدم **IP مكتوب يدوي**. خلّيه ياخد IP **أوتوماتيك (DHCP)**؛ ولو عايزه ثابت احجز له العنوان من اللوحة بدل ما تكتبه على الجهاز |
 | شغّال في VM: الأجهزة بتتوصل بس مفيش إنترنت والعدّادات صفر | الآلة عاملة Bridge على الواي فاي. خلّيها على كارت **الإيثرنت** (شوف [آلة افتراضية](#ويندوز--ماك-آلة-افتراضية)) |
 | التثبيت بيقول "no installation candidate" | شغّل `sudo apt-get update` الأول |
-| كله وقف بعد إعادة التشغيل | `sudo systemctl enable --now quota-gateway` |
+| كله وقف بعد إعادة التشغيل | `sudo systemctl enable --now netrex` |
 | نسيت كلمة السر | افتح issue، أو شوف دليل المطورين تحت |
 | حدود السرعة مش بتشتغل | صفحة الشبكة ← شغّل التحكم في السرعة وادخل سرعة خطك الحقيقية |
 

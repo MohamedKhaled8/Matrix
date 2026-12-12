@@ -104,10 +104,10 @@ Works on **Debian, Kali and Ubuntu** (apt), **Fedora** (rpm), **Arch / Manjaro**
 ```bash
 sudo apt-get update
 sudo install -d /etc/apt/keyrings
-curl -fsSL https://UserJoo9.github.io/Netrex/quota-manager.gpg | \
-  sudo gpg --dearmor -o /etc/apt/keyrings/quota-manager.gpg
-echo "deb [signed-by=/etc/apt/keyrings/quota-manager.gpg] https://UserJoo9.github.io/Netrex stable main" | \
-  sudo tee /etc/apt/sources.list.d/quota-manager.list
+curl -fsSL https://UserJoo9.github.io/Netrex/netrex.gpg | \
+  sudo gpg --dearmor -o /etc/apt/keyrings/netrex.gpg
+echo "deb [signed-by=/etc/apt/keyrings/netrex.gpg] https://UserJoo9.github.io/Netrex stable main" | \
+  sudo tee /etc/apt/sources.list.d/netrex.list
 sudo apt-get update
 sudo apt-get install netrex
 ```
@@ -157,7 +157,7 @@ ping -c2 192.168.1.1           # your router; around 1 ms on a cable, several ms
 sudo nft list counters | grep -A2 q_up_192_168_2   # bytes grow while a phone browses
 ```
 
-The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart quota-gateway`.
+The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart netrex`.
 
 **Devices have no internet for 2-3 minutes after the VM or the computer restarts?** The service is up, but the bridge on the Windows side takes a while to come back. These VMware settings fix or reduce it:
 
@@ -259,6 +259,7 @@ Handy to know:
 - The dashboard opens at the same address as always (`http://<gateway>:8080/`). Old bookmarks to `/ui/` forward there automatically.
 - **WAN | LAN switch** above the Overview chart: the same live speed, daily usage and top devices, for the internet or for traffic inside your home (NAS, router, the gateway itself).
 - **Backup internet line:** in **Network** → *Backup internet line*, choose the network card of a second line (already configured on the box, behind its own router) and switch it on. If the main line fails the chosen number of checks, traffic moves to the backup by itself and returns once the main line is steady again; both lines, the active one and the last switch are shown, and each switch is in the Activity log. Open connections reset once at a switch. Failover only; PPPoE as the second line is not supported yet.
+- **Guest VLAN:** in **Network** → *Guest VLAN*, give a VLAN id (2-4094), a gateway address/prefix and a DHCP range, then switch it on. Guests on that VLAN reach the internet but nothing on your LAN or the router's admin page. It needs a VLAN-aware switch and access points that tag the guest WiFi with that id. Vouchers and guest mode work as usual; speed limits per person do not apply on this network yet, and it is IPv4 only.
 - **Guest vouchers:** in **Network** → *Guest vouchers*, create a one-time code with a GB allowance (and an optional expiry or note). A guest waiting on the portal page types the code and gets that allowance right away, without you approving them by hand. Each code works once; unused codes can be revoked from the same list. Waiting guests show as *Pending approval* in People & devices.
 - **VPN share covers IPv4 only:** when the VPN is shared with the whole network, only IPv4 traffic goes through the tunnel. A device that also has IPv6 keeps its real provider address for its IPv6 traffic — the VPN does not hide it — and the dashboard says so wherever the share shows as on. If you need everything hidden, you can switch IPv6 off entirely (`dhcp.ipv6_enable: false` in `config.yaml`); that turns off all IPv6, including the instant fallback to IPv4 the closed IPv6 gate gives you when the provider has no IPv6.
 - **Sharing**: drop files or folders on the Share page, or send them straight to another device on the WiFi (up to 50 MB; several files or folders arrive as one ZIP).
@@ -309,7 +310,7 @@ Don't just copy `quota.db` with `cp` while the gateway runs: recent changes may 
 | A computer has no internet and shows under *Unmanaged devices* | It uses a **manually typed IP**. Set it to obtain an IP **automatically (DHCP)**; to keep one fixed address, reserve it for that device in the dashboard instead |
 | Running in a VM: devices connect but no internet, counters stay 0 | The VM is bridged to Wi-Fi. Bridge it to the **Ethernet** card (see [virtual machine](#windows--mac-virtual-machine)) |
 | Install says "no installation candidate" | Run `sudo apt-get update` first |
-| Everything stopped after a reboot | `sudo systemctl enable --now quota-gateway` |
+| Everything stopped after a reboot | `sudo systemctl enable --now netrex` |
 | Forgot the password | Ask in an issue, or see the developer guide below |
 | Speed limits do nothing | Network page → turn shaping on and enter your real line speed |
 

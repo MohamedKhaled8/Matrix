@@ -497,3 +497,13 @@ class TestDualStackSelfHeal:
         nft.rules[NFT_TABLE] += added                  # now healthy -> no re-add
         ensure_nat_table("192.168.2.0/24", ipv6_prefix="fd00:da7a:2::/64", run=nft)
         assert [c for c in nft.calls if c[0:3] == ["nft", "add", "rule"]] == []
+
+
+def test_nm_list_unescapes_terse_ipv6():
+    """nmcli -g escapes ':' as '\\:'; passing that back made every LAN
+    address persist fail with 'Invalid IPv6 address' (live box report)."""
+    from quota.startup_health import _nm_list
+    assert _nm_list("fd00\\:da7a\\:2\\:\\:1/64") == ["fd00:da7a:2::1/64"]
+    assert _nm_list("192.168.2.1/24,192.168.1.110/24") == [
+        "192.168.2.1/24", "192.168.1.110/24"]
+    assert _nm_list("--") == []

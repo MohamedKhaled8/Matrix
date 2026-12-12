@@ -50,3 +50,14 @@ def test_restart_failure_restores_peer_and_unit(tmp_path):
                                        peer_path=peer, service_path=service)
     assert peer.read_text() == old_peer
     assert service.read_text() == old_service
+
+
+def test_unit_description_is_rebranded_but_the_old_one_still_matches(tmp_path):
+    peer, service = _files(tmp_path)
+    assert reconcile_ppp_interface(wan_interface="enp10s0f1", run=FakeSystemd(),
+                                   peer_path=peer, service_path=service)
+    assert "Description=Netrex PPPoE WAN (dial enp10s0f1 -> ppp0)" in service.read_text()
+    # an already-rebranded unit is updated in place too
+    assert reconcile_ppp_interface(wan_interface="enp2s0", run=FakeSystemd(),
+                                   peer_path=peer, service_path=service)
+    assert "dial enp2s0 -> ppp0" in service.read_text()

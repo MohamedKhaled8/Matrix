@@ -18,8 +18,9 @@
 #
 # The signing key is the armored PRIVATE key in the APT_REPO_GPG_KEY secret
 # (user-generated, empty passphrase). The matching PUBLIC key is committed at
-# the repo root as quota-manager.gpg and copied into the published repo so
-# clients can add it with [signed-by=...].
+# the repo root as netrex.gpg (and, byte-identical, as quota-manager.gpg: old
+# install instructions and old updaters fetch that name) and copied into the
+# published repo so clients can add it with [signed-by=...].
 
 name: apt-repo
 
@@ -61,7 +62,9 @@ jobs:
       # The public key lives on the default branch (main); save it before we
       # switch to the gh-pages working tree.
       - name: Save the public key
-        run: cp quota-manager.gpg "$RUNNER_TEMP/quota-manager.gpg"
+        run: |
+          cp netrex.gpg "$RUNNER_TEMP/netrex.gpg"
+          cp quota-manager.gpg "$RUNNER_TEMP/quota-manager.gpg"
 
       - name: Resolve version (tag + .deb name)
         id: version
@@ -158,8 +161,11 @@ jobs:
         run: |
           set -euo pipefail
           VER="${{ steps.version.outputs.version }}"
-          cp "$RUNNER_TEMP/quota-manager.gpg" ./quota-manager.gpg
+          cp "$RUNNER_TEMP/netrex.gpg" ./netrex.gpg
+          cp "$RUNNER_TEMP/quota-manager.gpg" ./quota-manager.gpg    # old name, same key
+          test -s netrex.gpg
           test -s quota-manager.gpg
+          cmp netrex.gpg quota-manager.gpg
           touch .nojekyll                          # REQUIRED: else Jekyll strips pool/ and dists/
           mkdir -p "pool/main/q/quota-manager" "pool/main/n/netrex" "dists/stable/main/binary-all"
           [ -f "$RUNNER_TEMP/deb/netrex_${VER}_all.deb" ] && cp "$RUNNER_TEMP/deb/netrex_${VER}_all.deb" "pool/main/n/netrex/"
@@ -195,7 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           VER="${{ steps.version.outputs.version }}"
-          git add -f .nojekyll quota-manager.gpg pool dists   # -f: a stray .gitignore must not block *.deb
+          git add -f .nojekyll netrex.gpg quota-manager.gpg pool dists   # -f: a stray .gitignore must not block *.deb
           if git diff --cached --quiet; then
             echo "Nothing new to publish — repo already up to date."
           else

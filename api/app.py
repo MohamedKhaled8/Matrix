@@ -50,6 +50,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
                          GuestUpdate, UplinkFailoverUpdate, GuestVoucherCreate, GuestVoucherRedeem,
+                         GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
                          HistoryDelete,
                          LoginRequest, LoginSettingsUpdate, MacListsUpdate,
                          MilestoneNotify, MilestoneDailyPlan,
@@ -74,6 +75,7 @@ from quota import db as _db
 from quota import dns_rules as _dns_rules
 from quota.firewall import dict_to_config as _firewall_dict_to_config
 from quota.guest_state import is_pending_guest
+from quota.service_name import service_name
 from quota.guest_vouchers import VoucherAttemptLimiter, generate_voucher_code
 from quota import totp as _totp
 try:  # Optional for existing installations that have not installed the new dependency.
@@ -369,6 +371,8 @@ def create_app(
     dnslog_health_getter: Optional[Callable[[], dict]] = None,
     wan_renew: Optional[Callable[[], object]] = None,
     uplink_status_getter: Optional[Callable[[dict], dict]] = None,
+    guest_vlan_sync: Optional[Callable[[], object]] = None,
+    lan_networks_getter: Optional[Callable[[], list[str]]] = None,
     shaping_state_getter: Optional[Callable[[], dict]] = None,
     active_ips_getter: Optional[Callable[[], Optional[set[str]]]] = None,
     stop_new_sync: Optional[Callable[[], object]] = None,
@@ -905,6 +909,11 @@ def create_app(
             }
 
         devices_view: list[dict[str, Any]] = []
+        from quota import guest_vlan as _gv
+        try:
+            _vlan_cfg = await service.get_guest_vlan_config()
+        except Exception:  # noqa: BLE001
+            _vlan_cfg = {"enabled": False}
         allow_set = set(await database.get_mac_list("allow"))
         deny_set = set(await database.get_mac_list("deny"))
         # Internet schedules: which devices are off by schedule right now.
@@ -937,6 +946,10 @@ def create_app(
                 ipv6_direct=dev_mac in direct_macs,
                 lan_usage=lan_by_device.get(d.id))
             dev_view["daily_share_gb"] = float(d.daily_share_gb or 0.0)
+            # which VLAN the device sits on (0 = the main LAN)
+            dev_view["vlan"] = (int(_vlan_cfg["vlan_id"])
+                                if _gv.in_subnet(dev_view.get("ip") or "", _vlan_cfg)
+                                else 0)
             dcap = (daily.get(d.user_id) or {}).get("device_caps", {}).get(d.id)
             if dcap is not None:
                 dev_view["daily_cap_gb"] = round(dcap, 3)
@@ -2024,6 +2037,13 @@ def create_app(
         except RuntimeError as exc:
             log.error("WAN apply failed: %s", exc)
             raise HTTPException(500, f"topology apply failed: {exc}")
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("WAN apply crashed")
+            raise HTTPException(
+                500, f"topology apply failed unexpectedly ({type(exc).__name__}: "
+                     f"{exc}); nothing was restarted")
         st["source"] = "dashboard"
         st["configured"] = body.topology
         st["pending"] = body.topology
@@ -2208,7 +2228,7 @@ def create_app(
             proc = subprocess.run(
                 ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-keyout", str(key_path), "-out", str(cert_path),
-                 "-days", "3650", "-subj", "/CN=quota-gateway"],
+                 "-days", "3650", "-subj", "/CN=netrex"],
                 capture_output=True, text=True, timeout=30)
             if proc.returncode != 0:
                 raise HTTPException(
@@ -2253,7 +2273,7 @@ def create_app(
         try:
             subprocess.Popen(
                 ["sh", "-c",
-                 "sleep 2 && systemctl restart quota-gateway"],
+                 f"sleep 2 && systemctl restart {service_name()}"],
                 start_new_session=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not schedule restart: %s", exc)
@@ -2320,7 +2340,7 @@ def create_app(
         try:
             subprocess.Popen(
                 ["sh", "-c",
-                 "sleep 2 && systemctl restart quota-gateway"],
+                 f"sleep 2 && systemctl restart {service_name()}"],
                 start_new_session=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not schedule restart: %s", exc)
@@ -2338,7 +2358,7 @@ def create_app(
         service, removes the nftables tables and tc shaping, and optionally
         powers the machine off. Runs a few seconds after this answers.
         Turning it back on needs a shell on the box:
-        ``sudo systemctl enable --now dnsmasq quota-gateway``."""
+        ``sudo systemctl enable --now dnsmasq netrex``."""
         from quota import power as _power
         try:
             result = await asyncio.to_thread(_power.schedule_gateway_off, body.poweroff)
@@ -2487,6 +2507,10 @@ def create_app(
         except RuntimeError as exc:
             log.error("PPPoE test failed: %s", exc)
             raise HTTPException(500, f"PPPoE test failed: {exc}")
+        except Exception as exc:  # noqa: BLE001 — never a bare "Internal Server Error"
+            log.exception("PPPoE test crashed")
+            raise HTTPException(
+                500, f"PPPoE test could not run ({type(exc).__name__}: {exc})")
 
     @app.post("/api/wan/renew", dependencies=[Depends(_require_auth)])
     async def renew_wan() -> dict[str, Any]:
@@ -3625,6 +3649,39 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         return await _uplink_payload()
+
+    # -- Guest VLAN (issue #113) ------------------------------------------------
+
+    def _vlan_lan_nets() -> list[str]:
+        try:
+            return list(lan_networks_getter()) if lan_networks_getter else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def _guest_vlan_payload(error: str = "") -> dict[str, Any]:
+        from quota import guest_vlan as gv
+        cfg = await service.get_guest_vlan_config(_vlan_lan_nets())
+        leases = [l for l in await database.list_leases()
+                  if l.ip and gv.in_subnet(l.ip, cfg)]
+        return {**cfg, "subnet": gv.subnet_of(cfg),
+                "interface": gv.iface_name(cfg["vlan_id"]),
+                "devices": len(leases), "error": error}
+
+    @app.get("/api/network/guest-vlan", dependencies=[Depends(_require_auth)])
+    async def get_guest_vlan() -> dict[str, Any]:
+        return await _guest_vlan_payload()
+
+    @app.post("/api/network/guest-vlan", dependencies=[Depends(_require_auth)])
+    async def set_guest_vlan(body: GuestVlanUpdate) -> dict[str, Any]:
+        try:
+            await service.set_guest_vlan_config(body.model_dump(), _vlan_lan_nets())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        err = ""
+        if guest_vlan_sync is not None:
+            res = await guest_vlan_sync()
+            err = "" if res.get("ok") else str(res.get("error") or "apply failed")
+        return await _guest_vlan_payload(err)
 
     # -- Guest vouchers --------------------------------------------------------
 

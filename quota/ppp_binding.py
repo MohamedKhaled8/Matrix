@@ -71,8 +71,8 @@ def reconcile_ppp_interface(
     new_service = old_service
     if old_service is not None:
         new_service = re.sub(
-            r"(?m)^Description=Quota Manager PPPoE WAN \(dial .+? -> ppp0\)$",
-            f"Description=Quota Manager PPPoE WAN (dial {wan_interface} -> ppp0)",
+            r"(?m)^Description=(?:Quota Manager|Netrex) PPPoE WAN \(dial .+? -> ppp0\)$",
+            f"Description=Netrex PPPoE WAN (dial {wan_interface} -> ppp0)",
             old_service,
         )
     peer_changed = new_peer != old_peer
