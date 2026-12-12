@@ -192,6 +192,19 @@ class BundleUpdate(BaseModel):
     bundle_source: Optional[str] = None
 
 
+class UplinkFailoverUpdate(BaseModel):
+    """Backup internet line settings (validated by ``quota.uplinks.normalize``)."""
+
+    enabled: bool = False
+    backup_interface: str = ""
+    backup_gateway: str = ""
+    primary_interface: str = ""
+    check_hosts: list[str] = ["8.8.8.8", "1.1.1.1"]
+    interval_s: int = 10
+    fail_count: int = 3
+    failback_delay_s: int = 60
+
+
 class GuestUpdate(BaseModel):
     #: Turn guest mode on/off (new devices become guests while on).
     enabled: Optional[bool] = None

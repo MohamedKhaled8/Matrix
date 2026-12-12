@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **Backup internet line with automatic failover (first stage).** In **Network** → *Backup internet line* you pick the network card that the second line is plugged into (it must already have an address from its own router, or give its gateway). Netrex asks a public DNS server through each line every few seconds; when the main line fails the chosen number of checks in a row and the backup answers, traffic moves to the backup by itself, and it moves back once the main line has answered steadily for the delay you set. The page shows both lines, which one is active and the last switch, and each switch is written to the Activity log. Connections that are open when the line changes reset once. This stage covers a backup line on a second network card behind a router; PPPoE as a second line, and load balancing, are not included. With the switch off nothing changes (issue #112).
+
 ## [0.6.3] — 2026-12-11
 
 **The first release with signed update checksums**: from now on the updater can verify what it downloads. Installs older than this version cannot verify it; update to 0.6.3 once and later updates are verified.

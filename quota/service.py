@@ -1625,6 +1625,28 @@ class QuotaService:
     #: bound: any longer interval is allowed.
     WAN_RENEW_MIN_MINUTES = 5
 
+    async def get_uplink_config(self) -> dict[str, Any]:
+        """Saved backup-uplink config, normalized (defaults if unset/invalid)."""
+        from quota import uplinks as up
+        raw = await self.db.get_setting(up.SETTING_KEY, "")
+        try:
+            return up.normalize(json.loads(raw) if raw else {})
+        except (ValueError, TypeError):
+            return up.normalize({})
+
+    async def set_uplink_config(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate + persist the backup uplink (``ValueError`` on bad input)."""
+        from quota import uplinks as up
+        cfg = up.normalize(body)
+        was = (await self.get_uplink_config()).get("enabled")
+        await self.db.set_setting(up.SETTING_KEY, json.dumps(cfg))
+        if cfg["enabled"] != bool(was):
+            await self.db.add_event(
+                "Backup internet line %s (%s)" % (
+                    "enabled" if cfg["enabled"] else "disabled",
+                    cfg["backup_interface"] or "-"), "info")
+        return cfg
+
     async def get_wan_renew_config(self) -> dict[str, Any]:
         """Current WAN auto-renew settings + the last renewal time (ISO or "").
         Only reads the saved config for the WAN tab — the schedule itself only

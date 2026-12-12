@@ -67,6 +67,7 @@ from quota.tailscale import TailscaleManager
 from quota.upnp import (SETTING_KEY as UPNP_SETTING_KEY, UpnpContext,
                         UpnpManager, normalize_settings as upnp_settings)
 from quota.service import QuotaService
+from quota.uplinks import UplinkMonitor
 from quota.topology import (check_internet, check_internet_dns, detect_ppp,
                             ensure_ppp_peer_options, is_cgnat, restart_pppoe)
 from quota.updater import Updater
@@ -442,6 +443,10 @@ class Gateway:
         #: and exposed to tests (no API surface of its own — the auto-renew
         #: timestamp in the DB is what the WAN tab shows).
         self._last_wan_renew: dict[str, object] | None = None
+        #: backup-uplink failover monitor + its background loop (quota.uplinks)
+        self.uplinks = UplinkMonitor(run=_default_run_command)
+        self._uplink_task: asyncio.Task | None = None
+        self._uplink_started = False
         #: injectable PPPoE dial restarter (tests fake the systemctl calls);
         #: default quota.topology.restart_pppoe.
         self._pppoe_restart: Callable[..., dict[str, object]] = restart_pppoe
@@ -2378,6 +2383,12 @@ class Gateway:
         #    clients never ride a dead VPN into a blackhole).
         await self._timed("_sync_vpn_share", self._sync_vpn_share())
 
+        # 7a. Backup-uplink failover loop (starts once; ends itself when off).
+        try:
+            await self._sync_uplinks()
+        except Exception:  # noqa: BLE001 — an optional feature never stalls a tick
+            log.exception("uplink failover sync failed")
+
         # 7b. UPnP / NAT-PMP (idempotent + cheap while off).
         try:
             await self._timed("_sync_upnp", self._sync_upnp())
@@ -2932,6 +2943,34 @@ class Gateway:
             return await self.upnp_payload(await self._sync_upnp())
         return await self.upnp_payload()
 
+    async def _sync_uplinks(self) -> None:
+        """Make sure the failover loop runs while the feature is on; run it once
+        at start even when off so a stale failover route is removed."""
+        if self._uplink_task is not None and not self._uplink_task.done():
+            return
+        cfg = await self.service.get_uplink_config()
+        if cfg["enabled"] or not self._uplink_started:
+            self._uplink_started = True
+            self._uplink_task = asyncio.create_task(self._uplink_loop())
+
+    async def _uplink_loop(self) -> None:
+        due = 0.0
+        last_enabled: bool | None = None
+        while True:
+            cfg = await self.service.get_uplink_config()
+            now = time.monotonic()
+            # probe every interval_s, but notice a settings change within 5 s
+            if now >= due or cfg["enabled"] != last_enabled:
+                last_enabled = cfg["enabled"]
+                now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
+                events = await asyncio.to_thread(self.uplinks.check_once, cfg, now_iso)
+                for text, level in events:
+                    await self.database.add_event(text, level)
+                if not cfg["enabled"]:
+                    return
+                due = time.monotonic() + cfg["interval_s"]
+            await asyncio.sleep(5)
+
     async def _sync_vpn_share(self) -> None:
         """Reconcile the VPN-share policy routing with the dashboard switch.
 
@@ -3318,6 +3357,8 @@ class Gateway:
                 await self.migration.stop()
             except Exception:  # noqa: BLE001
                 log.debug("migration stop failed", exc_info=True)
+        if self._uplink_task is not None:
+            self._uplink_task.cancel()
         if self._maintenance_task is not None:
             self._maintenance_task.cancel()
             try:
@@ -3504,6 +3545,7 @@ def main() -> None:
                          vpn_status_getter=gateway._vpn_status,
                          dnslog_health_getter=gateway._dnslog_health,
                          wan_renew=gateway._renew_wan_ip,
+                         uplink_status_getter=gateway.uplinks.status,
                          lan_binding_repair=lambda: gateway._reconcile_lan_bindings("manual"),
                          shaping_state_getter=gateway._shaping_state,
                          stop_new_sync=gateway._apply_stop_new_now,
