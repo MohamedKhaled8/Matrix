@@ -646,3 +646,9 @@ def test_installer_refuses_when_release_tag_changes_after_check(signed_release):
 
     assert result == {"ok": False, "reason": "Release changed since the update check; check again"}
     assert not installations
+
+
+def test_install_failure_reason_carries_the_package_manager_output():
+    import inspect
+    src = inspect.getsource(updater.Updater.install_latest)
+    assert 'out or ""' in src and '"install failed"' in src

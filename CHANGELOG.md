@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **A failed update is no longer hidden.** If installing an update failed, the dashboard still said "Installing — the box will restart" and then nothing happened. It now shows the real error from the package manager.
+
 ## [0.6.5] — 2026-12-12
 
 Added:

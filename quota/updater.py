@@ -448,7 +448,13 @@ class Updater:
                     self._install_verified, release, latest, self.install_kind)
                 if not ok:
                     log.error("update install failed: %s", out[-2000:])
-                    return {"ok": False, "reason": "install failed (see logs)"}
+                    # Say WHY on the dashboard: the last lines of the package
+                    # manager's own output (the full text is in the log).
+                    tail = " | ".join(
+                        ln.strip() for ln in (out or "").splitlines()
+                        if ln.strip())[-300:]
+                    return {"ok": False,
+                            "reason": "install failed" + (f": {tail}" if tail else " (see logs)")}
                 s = await self._get_state()
                 s["last_install"] = _now_iso()
                 s["latest_version"] = ""  # the running version catches up
