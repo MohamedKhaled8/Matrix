@@ -173,16 +173,24 @@ def restart_pppoe(interface: str = "ppp0",
     injectable for tests (default: a subprocess).
     """
     run = run_command or _default_run_command
-    # stop -> wait -> start, not `restart`: see PPPOE_SETTLE_S.
+    # stop -> wait for pppd to be really gone -> settle -> start, not `restart`:
+    # see PPPOE_SETTLE_S.
     rc, out = run(["systemctl", "stop", "quota-wan-ppp"])
     if rc != 0:
-        return {"restarted": False, "state": "unknown",
+        return {"restarted": False, "state": "unknown", "stage": "service",
                 "detail": out.strip() or
                 f"systemctl stop quota-wan-ppp exited {rc}"}
+    # pppd sends its PADT while shutting down; starting before it is gone
+    # leaves the ISP holding the old session (a second, dead one).
+    for _ in range(PPPD_EXIT_WAIT_S):
+        code, _o = run(["pgrep", "-f", "pppd call quota-wan"])
+        if code != 0:
+            break
+        sleep(1.0)
     sleep(settle_s)
     rc, out = run(["systemctl", "start", "quota-wan-ppp"])
     if rc != 0:
-        return {"restarted": False, "state": "unknown",
+        return {"restarted": False, "state": "unknown", "stage": "service",
                 "detail": out.strip() or
                 f"systemctl start quota-wan-ppp exited {rc}"}
     code, out2 = run(["systemctl", "is-active", "quota-wan-ppp"])
@@ -192,6 +200,69 @@ def restart_pppoe(interface: str = "ppp0",
             "detail": f"quota-wan-ppp restarted — the PPPoE session re-dialed "
                       f"on {interface} (a fresh public IP if the ISP rotates "
                       f"it per session)"}
+
+
+#: Seconds to wait for the old pppd to exit after ``systemctl stop``.
+PPPD_EXIT_WAIT_S = 15
+
+
+def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
+                   journal: str = "") -> dict[str, str]:
+    """Say WHICH stage of the PPPoE connection is failing and what to do.
+
+    Stages, in the order a connection goes through them: ``link`` (no answer
+    from the ISP's PPPoE server), ``auth`` (username/password refused),
+    ``session`` (the ISP holds an old session; the new one is stalled),
+    ``ip`` (no address, or the dead 100.64/10 pool), ``internet`` (address ok
+    but nothing reaches the internet), ``ok``. ``code`` is a stable key the
+    dashboard translates (``wan.diag.<code>``); ``detail`` is the matching
+    pppd log line, if any. Pure function: ``journal`` is the tail of
+    ``journalctl -u quota-wan-ppp``.
+    """
+    lines = [ln.strip() for ln in (journal or "").splitlines() if ln.strip()]
+    low = [ln.lower() for ln in lines]
+
+    def last(*needles: str) -> str:
+        for ln, lw in zip(reversed(lines), reversed(low)):
+            if any(n in lw for n in needles):
+                return ln[-200:]
+        return ""
+
+    if link_up and ppp_ip and not is_cgnat(ppp_ip):
+        if internet:
+            return {"stage": "ok", "code": "ok", "detail": ""}
+        return {"stage": "internet", "code": "no-internet", "detail": ppp_ip}
+    if link_up and is_cgnat(ppp_ip):
+        return {"stage": "ip", "code": "cgnat", "detail": ppp_ip}
+    d = last("authentication failed", "peer refused to authenticate",
+             "auth failed", "failed to authenticate", "chap authentication failed",
+             "pap authentication failed")
+    if d:
+        return {"stage": "auth", "code": "auth-failed", "detail": d}
+    d = last("timeout waiting for pado", "no response to padi",
+             "unable to complete pppoe discovery")
+    if d:
+        return {"stage": "link", "code": "no-server", "detail": d}
+    d = last("lcp: timeout", "terminating on signal", "connection terminated",
+             "modem hangup", "lcp echo failures", "peer not responding",
+             "connect script failed")
+    if d:
+        return {"stage": "session", "code": "stalled", "detail": d}
+    d = last("no suitable interface", "cannot find device", "no such device",
+             "interface", "operation not permitted")
+    if d and ("such device" in d.lower() or "cannot find" in d.lower()
+              or "no suitable" in d.lower()):
+        return {"stage": "link", "code": "no-nic", "detail": d}
+    return {"stage": "link", "code": "no-session", "detail": ""}
+
+
+def read_pppoe_journal(run_command: RunCommand | None = None,
+                       lines: int = 60) -> str:
+    """Tail of the PPPoE dial unit's log (empty when unreadable)."""
+    run = run_command or _default_run_command
+    code, out = run(["journalctl", "-u", "quota-wan-ppp", "-n", str(lines),
+                     "--no-pager", "-o", "cat"])
+    return out if code == 0 else ""
 
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")

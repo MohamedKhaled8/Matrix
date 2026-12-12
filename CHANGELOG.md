@@ -8,6 +8,11 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **Renewing the PPPoE IP no longer re-dials while the old session is still closing.** The box now waits until the old dial has really exited before dialing again, so the ISP does not see a second, dead session.
+- **The WAN "Apply now" button is only active when there is something to apply.** In LAN mode with no changes it used to stay clickable, and the "pending change" notice stuck after you flipped the switch back.
+- **Clear PPPoE problem messages.** The WAN card now says which stage is failing (link, login, session, IP address, internet) and what to do. "Needs repair" for the LAN card now lists the exact cause, and a failed switch between LAN and WAN says why it failed instead of a bare exit code.
+
 ## [0.6.3] — 2026-12-11
 
 **The first release with signed update checksums**: from now on the updater can verify what it downloads. Installs older than this version cannot verify it; update to 0.6.3 once and later updates are verified.

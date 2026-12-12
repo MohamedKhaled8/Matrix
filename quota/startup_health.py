@@ -378,6 +378,7 @@ def ensure_network_infrastructure(
     uplink_gateway: str = "",
     wan_interface: str = "",
     expect_ipv6: bool = False,
+    problems: list[str] | None = None,
 ) -> bool:
     """Verify critical network settings survive reboots / NM reconnections.
 
@@ -396,6 +397,7 @@ def ensure_network_infrastructure(
     fwd_path = proc_ipforward or _PROC_IPFORWARD
     net_root = sysfs_net or _SYS_NET
     ok = True
+    problems = problems if problems is not None else []
 
     # -- ip_forward -------------------------------------------------
     try:
@@ -406,6 +408,7 @@ def ensure_network_infrastructure(
                 fwd_path.write_text("1\n", encoding="utf-8")
             except OSError as exc:
                 log.error("could not enable ip_forward: %s", exc)
+                problems.append("IP forwarding is off and could not be turned on")
                 ok = False
     except OSError:
         pass  # non-Linux or container — skip silently
@@ -426,6 +429,7 @@ def ensure_network_infrastructure(
         persistent_v6 = [f"{ipv6_gateway}/64"] if ipv6_gateway else []
         if not _persist_nm_addresses(run, iface, persistent, persistent_v6,
                                      uplink_gateway):
+            problems.append(f"the network manager would not save the addresses on {iface}")
             ok = False
 
     addrs = _current_addrs(run, iface)
@@ -457,6 +461,7 @@ def ensure_network_infrastructure(
         if code != 0 and "File exists" not in out and "already exists" not in out:
             log.error("ensure_network_infrastructure: ip addr add %s dev %s failed: %s",
                       cidr, iface, out.strip())
+            problems.append(f"could not add {cidr} to {iface}: {out.strip()[:80]}")
             ok = False
         else:
             log.info("ensure_network_infrastructure: added %s to %s", cidr, iface)
@@ -482,6 +487,7 @@ def ensure_network_infrastructure(
         if code != 0 and "File exists" not in out and "already exists" not in out:
             log.error("ensure_network_infrastructure: ip -6 addr add %s dev %s failed: %s",
                       ipv6_gateway, iface, out.strip())
+            problems.append(f"could not add the IPv6 gateway address to {iface}")
             ok = False
 
     if lan_selection is not None:
@@ -498,10 +504,12 @@ def ensure_network_infrastructure(
             )
         except Exception as exc:  # noqa: BLE001 — report degraded DHCP, keep app alive
             log.error("dnsmasq LAN binding reconciliation failed: %s", exc)
+            problems.append(f"DHCP server (dnsmasq) could not be bound to {iface}: {str(exc)[:120]}")
             ok = False
 
     # -- nftables.conf symlink --------------------------------------
     if not ensure_nftables_conf():
+        problems.append("the firewall rules file (/etc/nftables.conf) is not in place")
         ok = False
 
     return ok

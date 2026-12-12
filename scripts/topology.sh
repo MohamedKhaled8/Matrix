@@ -33,6 +33,9 @@ set -euo pipefail
 log()  { echo -e "\e[1;36m[topology]\e[0m $*"; }
 warn() { echo -e "\e[1;33m[topology]\e[0m $*"; }
 die()  { echo -e "\e[1;31m[topology] $*\e[0m" >&2; exit 1; }
+# Any command that fails without its own message (set -e) must still say WHERE,
+# otherwise the panel shows a bare "exit 1" with nothing to act on.
+trap 'echo "[topology] step failed: $BASH_COMMAND (line $LINENO)" >&2' ERR
 
 # --- every value comes from the app (quota/netmgr.py) ------------------------
 TOPO="${TOPO:-}"
@@ -174,7 +177,8 @@ _nic_lan() {
     _ip_add "$LAN_IP"
     _ip_add "$CLIENT_IP" "$CLIENT_CIDR"
     [ -n "$WAN_GATEWAY" ] || die "WAN_GATEWAY not set (the app passes it)"
-    ip route replace default via "$WAN_GATEWAY" dev "$LAN_IF"
+    ip route replace default via "$WAN_GATEWAY" dev "$LAN_IF" \
+        || die "could not set the default route via $WAN_GATEWAY on $LAN_IF — is the router reachable and is $LAN_IP on that card?"
     for expect in "$LAN_IP" "$CLIENT_IP"; do
         ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $expect/" \
             || die "interface $LAN_IF does not carry $expect — LAN mode is dead without it"
