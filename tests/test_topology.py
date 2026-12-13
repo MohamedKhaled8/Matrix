@@ -304,6 +304,30 @@ def test_restart_pppoe_reports_inactive_state():
     assert out["state"] == "inactive"
 
 
+def test_restart_pppoe_failed_stop_still_starts_the_dial():
+    """A failed `systemctl stop` (unit already down / failed state) must not
+    abort the renew: reset-failed, then start anyway — returning early could
+    leave the box with no dial at all (issue #128)."""
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        if argv[0] == "pgrep":
+            return (1, "")
+        if argv[1] == "stop":
+            return (1, "Failed to stop quota-wan-ppp.service: Unit not loaded.")
+        if argv[1] == "is-active":
+            return (0, "active\n")
+        return (0, "")
+
+    out = restart_pppoe("ppp0", run_command=run, sleep=_no_sleep)
+    assert out["restarted"] is True
+    assert out["state"] == "active"
+    assert "Unit not loaded" in out["detail"]
+    assert ["systemctl", "reset-failed", "quota-wan-ppp"] in calls
+    assert ["systemctl", "start", "quota-wan-ppp"] in calls
+
+
 def test_restart_pppoe_failed_restart_is_honest():
     """A failing restart never claims success — it carries the stderr detail."""
     out = restart_pppoe(
