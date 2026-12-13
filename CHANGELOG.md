@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **Changing the guest VLAN number no longer leaves the old guest network open.** If you changed the guest VLAN id (or turned the guest network off after changing it), the old guest network could stay switched on without its isolation, so anyone still using the old number could reach your LAN. The old network is now removed whenever the setting changes or the feature is turned off, and the isolation is always put in place before the guest network comes up (issue #126).
+
 ## [0.6.6] — 2026-12-13
 
 Fixed:
