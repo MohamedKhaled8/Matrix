@@ -25,6 +25,8 @@ export function updateBanner(ctx) {
   const u = ctx.dashboard && ctx.dashboard.update;
   const res = updateResult(u);
   if (!res || res.kind === "info" || res.acked) return null;
+  // The System > Updates tab shows the same notice in its own card: do not stack two.
+  if (String(location.hash).startsWith("#/system")) return null;
   const dismiss = async () => { try { await api.post("/api/updates/ack"); } catch { /* ignore */ } location.hash = "#/system"; ctx.refresh && ctx.refresh(); };
   return h("div", { class: "banner " + res.kind, role: "alert" },
     h("b", {}, t("upd.res.title") + " "), res.text, res.extra ? h("div", {}, res.extra) : null,
