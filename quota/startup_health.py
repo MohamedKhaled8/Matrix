@@ -93,6 +93,23 @@ def _ensure_dns_redirect6(run: RunCommand, ipv6_prefix: str) -> None:
                  f"ip6 saddr {ipv6_prefix} {proto} dport 53 redirect to :53"])
 
 
+def _ensure_ppp_mss_clamp(run: RunCommand) -> None:
+    """Re-add the ppp0 TCP MSS clamp the setup script's NAT table carries.
+
+    PPPoE has a 1492 MTU; without the clamp clients keep sending 1500-byte
+    TCP segments with DF set and many sites stall after the handshake (looks
+    like "no internet" for most HTTPS). A table rebuilt by this self-heal used
+    to come back without it. Matches nothing in LAN mode (no ppp0)."""
+    code, out = run(["nft", "list", "chain", NFT_TABLE, "postrouting"])
+    if code != 0 or ("ppp0" in out and "maxseg" in out):
+        return
+    code, out = run(["nft", "add", "rule", NFT_TABLE, "postrouting",
+                     'oifname "ppp0" tcp flags syn tcp option maxseg size set rt mtu'])
+    if code != 0:
+        log.warning("ensure_nat_table: could not add the ppp0 MSS clamp: %s",
+                    out.strip())
+
+
 def ensure_nat_table(
     client_subnet: str,
     *,
@@ -118,7 +135,8 @@ def ensure_nat_table(
             _ensure_dns_redirect6(run, ipv6_prefix)
         return True
 
-    if not _table_exists(run):
+    recreated = not _table_exists(run)
+    if recreated:
         log.warning("quota_nat table missing — recreating (client_subnet=%s)",
                     client_subnet)
         for args in (
@@ -150,6 +168,8 @@ def ensure_nat_table(
 
     if ipv6_prefix:
         _ensure_dns_redirect6(run, ipv6_prefix)
+    if recreated:
+        _ensure_ppp_mss_clamp(run)
     log.info("ensure_nat_table: quota_nat table ready (masquerade %s)", client_subnet)
     return True
 

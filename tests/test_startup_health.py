@@ -91,6 +91,18 @@ class TestEnsureNatTable:
         adds = [c for c in nft.calls if c[0:2] == ["nft", "add"]]
         assert adds == []
 
+    def test_rebuilt_table_gets_the_ppp0_mss_clamp(self) -> None:
+        """WAN mode: a NAT table rebuilt by the self-heal must clamp MSS on
+        ppp0 like the setup script's table, or HTTPS stalls behind PPPoE."""
+        nft = FakeNftNat()
+        assert ensure_nat_table("192.168.2.0/24", run=nft) is True
+        rules = nft.rules.get(NFT_TABLE, [])
+        assert any('oifname "ppp0"' in r and "maxseg size set rt mtu" in r
+                   for r in rules)
+        # A healthy table is left alone (no second copy).
+        ensure_nat_table("192.168.2.0/24", run=nft)
+        assert sum("maxseg" in r for r in nft.rules[NFT_TABLE]) == 1
+
     def test_skips_when_no_subnet(self) -> None:
         nft = FakeNftNat()
         assert ensure_nat_table("", run=nft) is True

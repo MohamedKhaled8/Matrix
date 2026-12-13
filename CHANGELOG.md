@@ -13,6 +13,11 @@ match it. Release notes are composed from a version's section below.)_
 Fixed:
 - **A failed update is no longer hidden.** If installing an update failed, the dashboard still said "Installing — the box will restart" and then nothing happened. It now shows the real error from the package manager.
 - **Updating from the dashboard no longer fails halfway.** The downloaded package was deleted while the installer was still reading it (the update stops Netrex itself, which made the dashboard give up early), so the update broke with "failed to read archive" and the version stayed the same. The package now stays until the install is done, and an interrupted install says so instead of showing an empty error.
+- **Updates no longer cut the internet in WAN (PPPoE) mode.** Every update hung up the PPPoE line and dialed again at once; the provider often answered that instant second call with a dead connection, so the box could stay offline after an update. An update now leaves a working connection alone, and only re-dials (after a short pause) when the login or line settings really changed. An update also never replaces a saved PPPoE password with an empty one.
+- **A failed switch back to LAN no longer leaves WAN mode without a connection.** If the line was down at that moment (for example right after a power cut) and the switch failed, the PPPoE connection stayed turned off while the settings went back to WAN, so there was no internet even after a restart. It is now turned back on.
+- **Re-applying WAN mode waits before dialing again,** instead of hanging up and dialing in the same second.
+- **The "WAN mode" switch is now the only control.** The separate "Revert to LAN" button is gone (it left the switch showing ON). To go back, turn WAN mode off and press Apply; the switch then stays off.
+- **Websites that stalled behind PPPoE after a repair now load.** When Netrex had to rebuild its internet-sharing rules, the PPPoE packet-size fix was missing, which can make many secure sites hang.
 - **Quieter, shorter update messages.** Updating an already configured box now ends with a short "Updated, settings kept" note instead of the long first-install instructions, and a stray "Unit quota-gateway.service could not be found" line is gone.
 
 ## [0.6.5] — 2026-12-12

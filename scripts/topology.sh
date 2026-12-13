@@ -293,16 +293,29 @@ _state_snapshot() {
 _state_restore() {
     [ "$PREV_TAKEN" = 1 ] || return 0
     set +e
-    if [ "$PREV_PPP_ACTIVE" = 1 ]; then
-        # The box was dialing PPPoE (WAN mode). Put the NIC back to WAN and
-        # re-dial: a failed switch to LAN must not leave it with no line.
+    if [ "$PREV_PPP_ACTIVE" = 1 ] || [ "$PREV_PPP_ENABLED" = 1 ]; then
+        # The box was in WAN mode: dialing, OR enabled but not active right
+        # now (pppd between retries during an ISP outage / after a power cut).
+        # The app rolls config.yaml + the DB back to WAN, so the dial must be
+        # back too - otherwise the box boots WAN with the dial disabled and has
+        # no internet until someone fixes it by hand.
         warn "apply failed - restoring the previous WAN (PPPoE) state"
         ( _nic_wan ) >/dev/null 2>&1 || warn "could not restore the WAN NIC addresses"
         if [ "$PREV_PPP_ENABLED" = 1 ]; then
             systemctl enable quota-wan-ppp >/dev/null 2>&1
         fi
+        systemctl reset-failed quota-wan-ppp >/dev/null 2>&1
         systemctl start quota-wan-ppp >/dev/null 2>&1 \
             || warn "could not restart quota-wan-ppp"
+    elif [ "$TOPO" = "lan" ]; then
+        # A LAN re-apply on a LAN box failed part-way: _nic_lan may have
+        # replaced the default route. Put the one that worked back.
+        if [ -n "$PREV_DEFROUTE" ]; then
+            warn "apply failed - restoring the previous default route"
+            # shellcheck disable=SC2086
+            ip route replace $PREV_DEFROUTE >/dev/null 2>&1 \
+                || warn "could not restore the default route"
+        fi
     elif [ "$TOPO" = "wan" ]; then
         # The box was on the router (LAN mode). The WAN step deleted the default
         # route and may have started a dial: undo both so internet comes back.
@@ -443,12 +456,28 @@ EOF
     systemctl daemon-reload
     systemctl enable quota-wan-ppp >/dev/null 2>&1 \
         || warn "could not enable quota-wan-ppp.service"
-    systemctl restart quota-wan-ppp >/dev/null 2>&1 \
+    if systemctl is-active --quiet quota-wan-ppp; then
+        # Re-applying WAN while a dial runs (new password, re-dial): never an
+        # instant `restart`. The ISP allows one session per username and keeps
+        # the old one for a few seconds; a re-dial that beats its cleanup gets
+        # a dead 100.127.x address or no PADO. stop -> pppd gone -> settle.
+        log "   stopping the running dial before re-dialing"
+        systemctl stop quota-wan-ppp >/dev/null 2>&1 || true
+        for _ in $(seq 1 15); do
+            pgrep -f "pppd call quota-wan" >/dev/null 2>&1 || break
+            sleep 1
+        done
+        sleep "${PPPOE_SETTLE_S:-10}"
+    fi
+    systemctl reset-failed quota-wan-ppp >/dev/null 2>&1 || true
+    systemctl start quota-wan-ppp >/dev/null 2>&1 \
         || warn "could not start quota-wan-ppp.service — check 'journalctl -u quota-wan-ppp -f'"
     log "   quota-wan-ppp.service enabled + started"
-    # Clamp TCP MSS to Path MTU on ppp0 (MTU 1492) so forwarded TCP traffic is never dropped
+    # Clamp TCP MSS to Path MTU on ppp0 (MTU 1492) so forwarded TCP traffic is
+    # never dropped. Once: every WAN apply used to append another copy.
     if command -v nft >/dev/null 2>&1 && nft list table inet quota_nat >/dev/null 2>&1; then
-        nft add rule inet quota_nat postrouting oifname "ppp0" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
+        nft list chain inet quota_nat postrouting 2>/dev/null | grep -q 'oifname "ppp0".*maxseg size set rt mtu' \
+            || nft add rule inet quota_nat postrouting oifname "ppp0" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
     fi
 }
 
