@@ -870,7 +870,17 @@ EOF
         fi
     }
     mkdir -p /etc/ppp/peers
-    _ppp_install "$PPP_STAGE/peer" /etc/ppp/peers/quota-wan 644
+    # The app (quota.topology.ensure_ppp_peer_options) and topology.sh add a `debug`
+    # line to the peer; this script does not write one. Compare WITHOUT it, or every
+    # re-run sees "changed" and re-dials the line once per update. When the file only
+    # differs by that line, leave the installed file exactly as it is.
+    _peer_cmp() { diff -q <(grep -vx 'debug' "$1") <(grep -vx 'debug' "$2") >/dev/null 2>&1; }
+    if [ -f /etc/ppp/peers/quota-wan ] && _peer_cmp "$PPP_STAGE/peer" /etc/ppp/peers/quota-wan; then
+        :
+    else
+        grep -qx 'debug' /etc/ppp/peers/quota-wan 2>/dev/null && echo debug >> "$PPP_STAGE/peer"
+        _ppp_install "$PPP_STAGE/peer" /etc/ppp/peers/quota-wan 644
+    fi
     if [ -n "$PPPOE_USER" ] && [ "$PPP_KEEP_SECRETS" = 0 ]; then
         printf '"%s" * "%s" *\n' "$PPPOE_USER" "$PPPOE_PASSWORD" > "$PPP_STAGE/secrets"
         _ppp_install "$PPP_STAGE/secrets" /etc/ppp/chap-secrets 600
@@ -891,11 +901,19 @@ ISP lines reject. Set both and re-run to dial properly."
 Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
 Wants=network-online.target
+# Never give up: after a power cut the modem/ONT can take minutes to answer.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 Restart=always
 RestartSec=5
+# pppd exits with 5 when systemctl stop sends it SIGTERM (systemd prints that as
+# "status=5/NOTINSTALLED"): a normal stop, not a failure.
+SuccessExitStatus=5
+# pppd aborts ("Interface is not up") when the card is still down at boot; bring
+# it up first so a power-cut boot does not depend on who configures the NIC.
+ExecStartPre=-/bin/sh -c 'ip link set dev $PPP_IF up'
 # nodetach keeps pppd in the foreground: pppd daemonizes by default after the
 # link is up, so Type=simple + Restart=always would kill the daemon 5 s later
 # and re-dial forever (an infinite connect/disconnect loop on the line).

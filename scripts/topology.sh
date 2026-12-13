@@ -414,6 +414,7 @@ mru 1492
 noipdefault
 hide-password
 noauth
+debug
 user "$PPPOE_USER"
 EOF
         cat > /etc/ppp/chap-secrets <<EOF
@@ -441,6 +442,7 @@ mru 1492
 noipdefault
 hide-password
 noauth
+debug
 EOF
         warn "PPPOE_USER not set — dialing with 'noauth', which most ISP lines reject"
     fi
@@ -452,11 +454,19 @@ EOF
 Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
 Wants=network-online.target
+# Never give up: after a power cut the modem/ONT can take minutes to answer.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 Restart=always
 RestartSec=5
+# pppd exits with 5 when systemctl stop sends it SIGTERM (systemd prints that as
+# "status=5/NOTINSTALLED"): a normal stop, not a failure.
+SuccessExitStatus=5
+# pppd aborts ("Interface is not up") when the card is still down at boot; bring
+# it up first so a power-cut boot does not depend on who configures the NIC.
+ExecStartPre=-/bin/sh -c 'ip link set dev $PPP_IF up'
 # nodetach keeps pppd in the foreground: pppd daemonizes by default after the
 # link is up, so Type=simple + Restart=always would kill the daemon 5 s later
 # and re-dial forever (an infinite connect/disconnect loop on the line).

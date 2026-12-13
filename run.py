@@ -70,7 +70,8 @@ from quota.service import QuotaService
 from quota.uplinks import UplinkMonitor
 from quota.topology import (check_internet, check_internet_dns, detect_ppp,
                             diagnose_pppoe, ensure_ppp_peer_options, is_cgnat,
-                            read_pppoe_journal, restart_pppoe)
+                            probe_router_internet, read_pppoe_journal,
+                            restart_pppoe)
 from quota.updater import Updater
 
 log = logging.getLogger("quota.run")
@@ -457,6 +458,17 @@ class Gateway:
         self._wan_dead_since: float | None = None
         self._wan_redials = 0
         self._wan_next_redial = 0.0
+        #: "the ISP router is dialing the same account" detection (WAN mode,
+        #: ppp0 down): injectable probe, last result + when it ran, how many
+        #: probes in a row said yes, when ppp0 first went down, and whether the
+        #: automatic fall-back to LAN already ran (see _wan_fallback_tick).
+        self._router_probe: Callable[..., bool] = probe_router_internet
+        self._router_online = False
+        self._router_probe_at = -1e9
+        self._router_probe_task: asyncio.Task | None = None
+        self._router_online_streak = 0
+        self._wan_down_since: float | None = None
+        self._wan_fell_back = False
         self._maintenance_task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
         #: server migration (quota/migration); None = feature off / tests.
@@ -868,6 +880,14 @@ class Gateway:
             ensure_ppp_peer_options()
         except Exception:  # noqa: BLE001 — never block startup
             log.debug("ppp peer option check skipped", exc_info=True)
+        if getattr(self.cfg.engine, "topology", "lan") == "wan":
+            try:
+                from quota.ppp_binding import ensure_service_hardening
+                ensure_service_hardening(
+                    wan_interface=str(getattr(self.cfg.dhcp, "interface", "") or ""),
+                    run=_default_run_command)
+            except Exception:  # noqa: BLE001 — never block startup
+                log.debug("ppp unit hardening skipped", exc_info=True)
 
         # -- conntrack byte counters (Live traffic: where the bytes go) -----
         enable_conntrack_accounting()
@@ -2387,6 +2407,13 @@ class Gateway:
         #     with a back-off (issue #41).
         await self._timed("_wan_dead_session_tick",
                           self._wan_dead_session_tick(wan_status))
+        # 4c. WAN down for minutes while the router itself has internet ->
+        #     safe automatic return to LAN (never leaves the box routeless).
+        try:
+            await self._timed("_wan_fallback_tick",
+                              self._wan_fallback_tick(wan_status))
+        except Exception:  # noqa: BLE001
+            log.exception("wan fall-back tick failed")
 
         # 5. Linux: reconcile the tc speed-shaping tree (settings + live IPs).
         #    update_state is signature-gated, so an unchanged state does not
@@ -3305,6 +3332,109 @@ class Gateway:
         self._wan_dead_since = None
         return True
 
+    #: how often the "is the router dialing?" probe may run while ppp0 is down.
+    ROUTER_PROBE_EVERY_S = 60.0
+    #: ppp0 must stay down this long, with the router proven online on at least
+    #: ROUTER_PROBE_STREAK consecutive probes, before the automatic LAN fall-back.
+    WAN_FALLBACK_AFTER_S = 300.0
+    ROUTER_PROBE_STREAK = 3
+
+    def _router_probe_args(self) -> tuple[str, str]:
+        dhcp = self.cfg.dhcp
+        router = (getattr(dhcp, "lan_router_ip", "")
+                  or getattr(dhcp, "router_ip", "") or "")
+        return str(router), str(getattr(dhcp, "interface", "") or "")
+
+    def _maybe_probe_router(self, now: float | None = None) -> None:
+        """Start a background probe of the ISP router (ppp0 is down).
+
+        Never awaited by the tick: the probe can take a few seconds against a
+        bridged router (nothing answers), and the dashboard simply uses the
+        last result. Rate-limited to ROUTER_PROBE_EVERY_S.
+        """
+        now = time.monotonic() if now is None else now
+        task = self._router_probe_task
+        if task is not None and not task.done():
+            return
+        if now - self._router_probe_at < self.ROUTER_PROBE_EVERY_S:
+            return
+        router, iface = self._router_probe_args()
+        if not router or not iface:
+            return
+        self._router_probe_at = now
+
+        async def _run() -> None:
+            try:
+                found = bool(await asyncio.to_thread(
+                    self._router_probe, router, iface))
+            except Exception:  # noqa: BLE001 — a probe never stalls anything
+                log.debug("router probe failed", exc_info=True)
+                found = False
+            self._router_online = found
+            self._router_online_streak = self._router_online_streak + 1 if found else 0
+
+        self._router_probe_task = asyncio.ensure_future(_run())
+
+    async def _wan_fallback_tick(self, status: dict[str, object],
+                                 now: float | None = None) -> bool:
+        """Safe automatic return to LAN mode when the router provably has internet.
+
+        WAN mode needs the router in bridge mode. After a power cut some routers
+        come back in routed mode and dial the same PPPoE account, so the ISP
+        (one session per username) never lets the box in and the whole house is
+        offline until someone notices. This switches to LAN mode ONLY when ALL of
+        these hold: ppp0 stayed down for WAN_FALLBACK_AFTER_S, the router
+        answered on its admin address AND reached the internet on
+        ROUTER_PROBE_STREAK probes in a row, and a final probe right now still
+        says so. Then the box has a route the moment it switches (through the
+        router), so it can never be left without internet. A bridged router
+        cannot pass the probe, so a normal bridge setup is never touched. The
+        admin can turn it off with the ``wan_auto_fallback`` setting ("0").
+        Returns True when it switched.
+        """
+        now = time.monotonic() if now is None else now
+        if status.get("topology") != "wan" or status.get("ppp0") == "up" \
+                or status.get("internet"):
+            self._wan_down_since = None
+            return False
+        if self._wan_down_since is None:
+            self._wan_down_since = now
+            return False
+        if self._wan_fell_back or self.topology_manager is None:
+            return False
+        if now - self._wan_down_since < self.WAN_FALLBACK_AFTER_S:
+            return False
+        if self._router_online_streak < self.ROUTER_PROBE_STREAK:
+            return False
+        if await self.database.get_setting("wan_auto_fallback", "1") == "0":
+            return False
+        if self._lan_lock.locked():
+            return False
+        router, iface = self._router_probe_args()
+        try:
+            still = bool(await asyncio.to_thread(self._router_probe, router, iface))
+        except Exception:  # noqa: BLE001
+            still = False
+        if not still:
+            self._router_online_streak = 0
+            return False
+        self._wan_fell_back = True
+        log.warning("wan fall-back: ppp0 down for %.0f s while the router at %s "
+                    "has internet by itself (it is dialing the same account) — "
+                    "switching to LAN mode", now - self._wan_down_since, router)
+        try:
+            await self.database.add_event(
+                "Automatic switch to LAN mode: the PPPoE line could not connect "
+                "because the router is dialing the same account. The router "
+                "now provides the internet. To use WAN mode again, set the "
+                "router to bridge mode and switch WAN on.", "warn")
+            await self.topology_manager.apply("lan")
+        except Exception:  # noqa: BLE001 — stay in WAN; the banner explains why
+            self._wan_fell_back = False
+            log.exception("wan fall-back to LAN failed")
+            return False
+        return True
+
     async def _wan_status(self) -> dict[str, object]:
         """Live WAN-mode status for the dashboard/API (cheap, every 15 s tick).
 
@@ -3361,6 +3491,11 @@ class Gateway:
             out["ppp0"] = ppp["state"]
             out["ppp_ip"] = ppp["local"]
             out["ppp_peer"] = ppp["peer"]
+            if ppp["state"] != "up":
+                self._maybe_probe_router()
+            else:
+                self._router_online = False
+                self._router_online_streak = 0
         # Internet-reachability probe — the WAN tab's green dot. In WAN mode the
         # router is a bridge so its LED is gone; this is the box's own indicator,
         # refreshed every maintenance tick (15 s). Run in a thread: a dead line
@@ -3398,7 +3533,8 @@ class Gateway:
                     journal = ""
             out["ppp_diag"] = diagnose_pppoe(
                 out["ppp0"] == "up", str(out["ppp_ip"]),
-                bool(out["internet"]), journal)
+                bool(out["internet"]), journal,
+                router_online=self._router_online and out["ppp0"] != "up")
         return out
 
     # ------------------------------------------------------------- signals
