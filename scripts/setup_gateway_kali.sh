@@ -195,8 +195,10 @@ nm_up_if_needed() {  # $1 profile, $2 snapshot taken BEFORE the changes, $3 fiel
     nmcli con up "$1" >/dev/null 2>&1 || true
 }
 dnsmasq_files_sum() {
-    cat /etc/dnsmasq.conf /etc/dnsmasq.d/quota-gateway.conf /etc/dnsmasq.d/quota-dnslog.conf \
-        /etc/systemd/system/dnsmasq.service.d/network-online.conf 2>/dev/null | md5sum
+    # the files do not exist yet on a first install: cat then exits 1 and, with
+    # `set -o pipefail`, the `X="$(dnsmasq_files_sum)"` assignment below killed the script
+    { cat /etc/dnsmasq.conf /etc/dnsmasq.d/quota-gateway.conf /etc/dnsmasq.d/quota-dnslog.conf \
+        /etc/systemd/system/dnsmasq.service.d/network-online.conf 2>/dev/null || true; } | md5sum
 }
 DNSMASQ_SUM_BEFORE="$(dnsmasq_files_sum)"
 # restart dnsmasq only when its files changed or it is not running
