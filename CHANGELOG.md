@@ -8,6 +8,10 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+### Fixed
+
+- Collapsible sections (such as “Automatic renewal” and “Details and help”) no longer close by themselves a few seconds after you open them. The dashboard also keeps the scroll position of inner lists and the focused control when it refreshes.
+
 ## [0.6.6] — 2026-12-13
 
 > **⚠️ تحذير / WARNING — 0.6.5**

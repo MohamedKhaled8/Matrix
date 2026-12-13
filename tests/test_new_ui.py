@@ -652,3 +652,23 @@ def test_wan_status_message_priorities():
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip().splitlines()
     assert [o.split()[:2] for o in out] == [[tone, head] for _, tone, head in cases]
     assert out[1].endswith("true")  # a down line always says what to do
+
+
+def test_rebuild_keeps_open_panels_scroll_and_focus():
+    """Live snapshots rebuild the page; <details> the person opened (Automatic renewal, Details and help...)
+    must not snap shut. The page shell and the drawer both carry that state across the rebuild."""
+    import shutil
+    import subprocess
+
+    main = (UI / "js" / "main.js").read_text(encoding="utf-8")
+    assert "captureUi(" in main and "restoreUi(" in main
+    assert "uiState.js" in main
+    drawer = (UI / "js" / "components" / "drawer.js").read_text(encoding="utf-8")
+    assert "captureUi(" in drawer and "restoreUi(" in drawer
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    res = subprocess.run(
+        ["node", "--test", str(UI / "js" / "core" / "uiState.test.mjs")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
