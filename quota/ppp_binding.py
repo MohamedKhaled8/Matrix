@@ -116,3 +116,51 @@ def reconcile_ppp_interface(
 
     log.info("PPPoE peer bound to %s", wan_interface)
     return True
+
+
+def harden_service_text(text: str, interface: str) -> str:
+    """Add the power-cut hardening lines to an existing dial unit (idempotent).
+
+    ``StartLimitIntervalSec=0`` (systemd never stops restarting the dial) and an
+    ``ExecStartPre`` that brings the WAN card up (pppd aborts on a down card).
+    Units written by older builds lack them. Text without both sections is
+    returned unchanged.
+    """
+    if "[Unit]" not in text or "[Service]" not in text:
+        return text
+    if "StartLimitIntervalSec" not in text:
+        text = text.replace("[Unit]\n", "[Unit]\nStartLimitIntervalSec=0\n", 1)
+    if "SuccessExitStatus" not in text:
+        text = text.replace("[Service]\n", "[Service]\nSuccessExitStatus=5\n", 1)
+    if "ip link set dev" not in text and _IFACE.fullmatch(interface):
+        text = text.replace(
+            "[Service]\n",
+            "[Service]\nExecStartPre=-/bin/sh -c 'ip link set dev "
+            f"{interface} up'\n", 1)
+    return text
+
+
+def ensure_service_hardening(
+    *,
+    wan_interface: str,
+    run: RunCommand,
+    service_path: Path = Path("/etc/systemd/system/quota-wan-ppp.service"),
+) -> bool:
+    """Upgrade the installed dial unit in place (golden rule 8). Writes + reloads
+    systemd only: the running session is NOT restarted, the new lines apply at
+    the next start. Returns True when the file changed. Never raises."""
+    try:
+        old = service_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    new = harden_service_text(old, wan_interface)
+    if new == old:
+        return False
+    try:
+        _write_atomic(service_path, new, service_path.stat().st_mode & 0o777)
+        run(["systemctl", "daemon-reload"])
+    except OSError as exc:
+        log.warning("could not harden %s: %s", service_path, exc)
+        return False
+    log.info("hardened %s for power-cut boots", service_path)
+    return True

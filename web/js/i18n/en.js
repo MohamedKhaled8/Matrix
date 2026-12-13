@@ -915,6 +915,7 @@ export default {
   "wan.diag.flapping": "The ISP keeps dropping the session and the box reconnects over and over. This almost always means a SECOND device is dialing with the same username — usually the router is not in bridge mode (turn off its PPPoE/WAN dial), or the same account is used on another box. Waiting will not fix it.",
   "wan.diag.no-session": "No PPPoE session yet and no clear error in the log. Use Test PPPoE connection for the exact reason.",
   "wan.diag.cgnat": "The ISP gave a dead address (100.64.x.x) because it still sees another session on this username. Make sure the router is not dialing too, then wait 2-3 minutes.",
+  "wan.diag.router-dialing": "Your router has internet by itself, so it is dialing PPPoE with the same account and the ISP allows only one session — the box cannot connect. This often happens after a power cut when the router restarts in routed mode. Put the router back in bridge mode (turn off its PPPoE dial). If it stays like this for 5 minutes the box switches to LAN mode by itself so the internet keeps working.",
   "wan.diag.no-internet": "The line has an address but nothing reaches the internet (route or DNS). Wait a minute; if it stays, Revert to LAN and check the ISP.",
   "wan.apply.failed": "The switch did not go through. Nothing was changed and your previous mode is still active. Press Apply now to retry, use \"Detect and repair LAN card\" above, or fix the cause below first:",
   "wan.t.reused": "The box's own PPPoE connection was tested (no second dial was made, so the line is not disturbed).",

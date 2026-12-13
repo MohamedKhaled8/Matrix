@@ -3204,6 +3204,94 @@ def test_wan_watchdog_leaves_lan_mode_and_a_down_dial_alone(tmp_path, status):
         loop.close()
 
 
+# -- automatic LAN fall-back when the router itself dials the account -------
+
+_DOWN = {"topology": "wan", "ppp0": "down", "ppp_ip": "", "internet": False}
+
+
+class _FakeTopo:
+    def __init__(self):
+        self.applied = []
+
+    async def apply(self, topology, **kw):
+        self.applied.append(topology)
+        return {"applied": topology}
+
+
+def _fallback_gw(tmp_path, probe_result=True):
+    gw = Gateway(_cfg(tmp_path))
+    gw.topology_manager = _FakeTopo()
+    gw._router_probe = lambda router, iface: probe_result
+    gw.cfg.dhcp.lan_router_ip = "192.168.1.1"
+    gw.cfg.dhcp.interface = "eth0"
+    gw._router_online_streak = gw.ROUTER_PROBE_STREAK
+    events = []
+
+    async def add_event(msg, level="info"):
+        events.append(msg)
+
+    gw.database = type("DB", (), {
+        "add_event": staticmethod(add_event),
+        "get_setting": staticmethod(lambda k, d=None: _async(gw._settings.get(k, d))),
+    })()
+    gw._settings = {}
+    return gw, events
+
+
+async def _async(v):
+    return v
+
+
+def _run(gw, status, now):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(gw._wan_fallback_tick(status, now=now))
+    finally:
+        loop.close()
+
+
+def test_fallback_switches_to_lan_only_after_the_wait_with_a_proven_router(tmp_path):
+    gw, events = _fallback_gw(tmp_path)
+    assert _run(gw, _DOWN, 0.0) is False                      # clock starts
+    assert _run(gw, _DOWN, 200.0) is False                    # inside the wait
+    assert _run(gw, _DOWN, 301.0) is True
+    assert gw.topology_manager.applied == ["lan"] and events
+    assert _run(gw, _DOWN, 900.0) is False                    # only once
+    assert gw.topology_manager.applied == ["lan"]
+
+
+def test_fallback_never_fires_without_proof_or_when_things_are_fine(tmp_path):
+    gw, _ = _fallback_gw(tmp_path)
+    gw._router_online_streak = 1                              # not proven enough
+    _run(gw, _DOWN, 0.0)
+    assert _run(gw, _DOWN, 1000.0) is False
+    gw, _ = _fallback_gw(tmp_path, probe_result=False)        # final re-check fails
+    _run(gw, _DOWN, 0.0)
+    assert _run(gw, _DOWN, 1000.0) is False and gw._router_online_streak == 0
+    gw, _ = _fallback_gw(tmp_path)                            # bridged + dialing = normal
+    up = dict(_DOWN, ppp0="up", internet=True)
+    _run(gw, _DOWN, 0.0)
+    assert _run(gw, up, 1000.0) is False and gw._wan_down_since is None
+    assert _run(gw, {"topology": "lan", "ppp0": "n/a", "internet": False}, 2000.0) is False
+    assert gw.topology_manager.applied == []
+
+
+def test_fallback_can_be_turned_off_and_survives_a_failed_apply(tmp_path):
+    gw, _ = _fallback_gw(tmp_path)
+    gw._settings["wan_auto_fallback"] = "0"
+    _run(gw, _DOWN, 0.0)
+    assert _run(gw, _DOWN, 1000.0) is False
+    gw, _ = _fallback_gw(tmp_path)
+
+    async def boom(topology, **kw):
+        raise RuntimeError("applier failed")
+
+    gw.topology_manager.apply = boom
+    _run(gw, _DOWN, 0.0)
+    assert _run(gw, _DOWN, 1000.0) is False
+    assert gw._wan_fell_back is False                         # may try again
+
+
 # -- UPnP wiring (quota/upnp.py) ---------------------------------------------
 
 class _FakeUpnp:
