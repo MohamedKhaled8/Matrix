@@ -528,6 +528,7 @@ def test_nm_unchanged_profile_is_not_reapplied():
     the PPPoE card. An already-correct, active profile must not be touched."""
     from quota.startup_health import _persist_nm_addresses
     calls = []
+    methods = {"v6": "auto"}
 
     def nm(argv):
         calls.append(argv)
@@ -539,8 +540,12 @@ def test_nm_unchanged_profile_is_not_reapplied():
             return 0, "192.168.2.1/24, 192.168.1.110/24\n"
         if argv[:3] == ["nmcli", "-g", "ipv6.addresses"]:
             return 0, "fd00\\:da7a\\:2\\:\\:1/64\n"
-        if argv[:3] == ["nmcli", "-g", "ipv4.method,ipv4.gateway,ipv6.method"]:
-            return 0, "manual\n\nauto\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.method"]:
+            return 0, "manual\n"
+        if argv[:3] == ["nmcli", "-g", "ipv6.method"]:
+            return 0, methods["v6"] + "\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.gateway"]:
+            return 0, "\n"
         return 0, ""
 
     assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
@@ -555,3 +560,15 @@ def test_nm_unchanged_profile_is_not_reapplied():
                                  ["fd00:da7a:2::1/64"], "")
     assert any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)
     assert ["nmcli", "device", "reapply", "ens33"] in calls
+
+    # WAN mode, single NIC: the card carries PPPoE, so no SLAAC/DHCPv6 on it.
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "", pppoe_card=True)
+    change = next(c for c in calls if c[:3] == ["nmcli", "connection", "modify"])
+    assert change[change.index("ipv6.method") + 1] == "manual"
+    methods["v6"] = "manual"
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "", pppoe_card=True)
+    assert not any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)

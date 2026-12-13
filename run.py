@@ -959,6 +959,9 @@ class Gateway:
                 wan_interface=request.wan_interface,
                 expect_ipv6=ipv6_enabled,
                 problems=problems,
+                pppoe_card=(getattr(self.cfg.engine, "topology", "lan") == "wan"
+                            and (request.wan_interface or selection.name)
+                            == selection.name),
             )
             if self.config_path is not None:
                 try:
@@ -1142,6 +1145,8 @@ class Gateway:
                 wan_interface=wan_interface,
                 expect_ipv6=ipv6_enabled,
                 problems=problems,
+                pppoe_card=(getattr(self.cfg.engine, "topology", "lan") == "wan"
+                            and (wan_interface or selection.name) == selection.name),
             )
             if (changed or dhcp_configured != selection.name) \
                     and self.config_path is not None:
