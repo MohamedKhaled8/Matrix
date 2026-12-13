@@ -1672,6 +1672,110 @@ class QuotaService:
                     cfg["vlan_id"], gv.subnet_of(cfg)), "info")
         return cfg
 
+    # -- New-device webhook alert (issue #132) --------------------------------
+    #
+    # The one place the service touches the network, and only through the
+    # injectable ``_alert_transport`` (tests replace it; production uses
+    # quota.alerts.deliver in a thread). Delivery is fire-and-forget: the
+    # tick that spotted the device never waits on a webhook.
+
+    #: transport(url, payload, timeout) -> HTTP status; None = real urllib.
+    _alert_transport: Any = None
+
+    async def get_alert_config(self) -> dict[str, Any]:
+        """Saved new-device alert config, normalized (defaults if unset)."""
+        from quota import alerts as al
+        raw = await self.db.get_setting(al.SETTING_KEY, "")
+        try:
+            return al.normalize(json.loads(raw) if raw else {})
+        except (ValueError, TypeError):
+            return al.normalize({})
+
+    async def set_alert_config(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate + persist the alert config (``ValueError`` on bad input).
+        The webhook URL is never written to the Activity log — it commonly
+        carries a secret token."""
+        from quota import alerts as al
+        cfg = al.normalize(body)
+        was = (await self.get_alert_config()).get("enabled")
+        await self.db.set_setting(al.SETTING_KEY, json.dumps(cfg))
+        if cfg["enabled"] != bool(was):
+            await self.db.add_event(
+                "New-device webhook alert %s" % (
+                    "enabled" if cfg["enabled"] else "disabled"), "info")
+        return cfg
+
+    async def notify_new_device(self, mac: str, ip: str = "",
+                                hostname: str = "", source: str = "dhcp",
+                                state: str = "pending",
+                                just_registered: bool = False) -> bool:
+        """Alert about a first-seen device, if the rules allow it.
+
+        Returns True when a delivery was scheduled. ``just_registered`` is
+        set by the DHCP path that has *just* created the device row (the row
+        existing is then proof of newness, not of being known); every other
+        caller leaves it False and an existing row means "already known —
+        never alert", which also covers devices registered before the
+        feature was enabled. Guest-voucher and guest-VLAN devices never
+        alert. The once-per-MAC claim is taken before delivery, so a failed
+        delivery is logged once and never retried on the next tick."""
+        from quota import alerts as al
+        from quota import guest_vlan as gv
+        mac = (mac or "").strip().lower()
+        if not mac:
+            return False
+        cfg = await self.get_alert_config()
+        if not cfg["enabled"] or "device.new" not in cfg["events"]:
+            return False
+        if not just_registered and await self.db.get_device(mac=mac) is not None:
+            return False
+        if await self.db.mac_has_guest_voucher(mac):
+            return False
+        if ip and gv.in_subnet(ip, await self.get_guest_vlan_config()):
+            return False
+        if not await self.db.claim_device_alert(mac, source):
+            return False
+        payload = al.build_payload(
+            mac=mac, ip=ip, hostname=hostname, vendor=vendor_for(mac),
+            source=source, state=state)
+        task = asyncio.create_task(
+            self._deliver_alert(cfg["webhook_url"], payload, mac))
+        # Keep a strong reference until done (asyncio only weak-refs tasks).
+        pending = getattr(self, "_alert_tasks", None)
+        if pending is None:
+            pending = self._alert_tasks = set()
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+        return True
+
+    async def _deliver_alert(self, url: str, payload: dict[str, Any],
+                             mac: str) -> None:
+        from quota import alerts as al
+        try:
+            ok, error = await asyncio.to_thread(
+                al.deliver, url, payload, transport=self._alert_transport)
+        except Exception:  # noqa: BLE001 — deliver() already never raises
+            ok, error = False, "delivery failed"
+        if not ok:
+            # No URL here, ever — see quota.alerts._scrub.
+            await self.db.add_event(
+                f"New-device alert for {mac} could not be delivered: {error}",
+                "warn")
+
+    async def send_test_alert(self, url: str = "") -> tuple[bool, str]:
+        """Deliver the test payload to ``url`` (or the saved one) and report
+        the outcome. Awaited by the dashboard, so the admin sees the result;
+        still bounded by the delivery timeout + one retry."""
+        from quota import alerts as al
+        target = (url or "").strip()
+        if not target:
+            target = (await self.get_alert_config())["webhook_url"]
+        # normalize validates the URL shape (and rejects an empty one here).
+        al.normalize({"enabled": True, "webhook_url": target})
+        return await asyncio.to_thread(
+            al.deliver, target, al.test_payload(),
+            transport=self._alert_transport)
+
     async def get_wan_renew_config(self) -> dict[str, Any]:
         """Current WAN auto-renew settings + the last renewal time (ISO or "").
         Only reads the saved config for the WAN tab — the schedule itself only

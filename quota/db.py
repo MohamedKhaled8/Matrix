@@ -401,6 +401,17 @@ CREATE TABLE IF NOT EXISTS events (
     message   TEXT NOT NULL
 );
 
+-- New-device webhook alerts (issue #132): one row per MAC ever alerted, so
+-- the alert fires exactly once per first-seen device — lease renewals,
+-- re-appearances and restarts never re-alert. Cleared when the device row
+-- is deleted, so a device the admin removed (and later un-blacklisted)
+-- alerts again if it truly joins as new.
+CREATE TABLE IF NOT EXISTS device_alerts (
+    mac        TEXT PRIMARY KEY,
+    alerted_at REAL NOT NULL,
+    source     TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     name             TEXT NOT NULL DEFAULT '',
@@ -1115,6 +1126,11 @@ class Database:
         # rows are TTL-bounded by the quota period instead).
         await self.conn.execute(
             "DELETE FROM dns_history WHERE device_id=?", (device_id,))
+        if row is not None:
+            # A deleted device that later joins again is a new device again
+            # for the webhook alert (issue #132).
+            await self.conn.execute(
+                "DELETE FROM device_alerts WHERE mac=?", (row["mac"],))
         # Device-scoped domain rules are meaningless once the device is gone
         # (their dnsmasq tag would never be applied to anything again).
         await self.delete_domain_rules_by_scope(DNS_SCOPE_DEVICE, device_id)
@@ -1241,6 +1257,8 @@ class Database:
             await self.conn.execute(
                 "DELETE FROM lan_usage_daily WHERE device_id=?", (r["id"],))
             await self.conn.execute("DELETE FROM devices WHERE id=?", (r["id"],))
+            await self.conn.execute(
+                "DELETE FROM device_alerts WHERE mac=?", (r["mac"],))
             await self.delete_domain_rules_by_scope(DNS_SCOPE_DEVICE, r["id"])
         await self.conn.execute(
             "UPDATE removed_devices SET user_id=NULL WHERE user_id=?", (user_id,))
@@ -2138,6 +2156,26 @@ class Database:
     async def delete_setting(self, key: str) -> None:
         await self.conn.execute("DELETE FROM settings WHERE key=?", (key,))
         await self.conn.commit()
+
+    # -- new-device webhook alerts (issue #132) ------------------------------
+
+    async def claim_device_alert(self, mac: str, source: str = "") -> bool:
+        """Atomically record that ``mac`` has been alerted; True only for the
+        first claim ever (until the device row is deleted). This row is the
+        once-per-first-seen-MAC guarantee — it survives restarts."""
+        cur = await self.conn.execute(
+            "INSERT OR IGNORE INTO device_alerts (mac, alerted_at, source) "
+            "VALUES (?, ?, ?)", (mac.lower(), time.time(), source))
+        await self.conn.commit()
+        return cur.rowcount == 1
+
+    async def mac_has_guest_voucher(self, mac: str) -> bool:
+        """True when a guest voucher was redeemed by this MAC — such a device
+        was invited, so it never triggers a new-device alert."""
+        row = await self._fetch_one(
+            "SELECT 1 FROM guest_vouchers WHERE lower(used_mac)=? LIMIT 1",
+            (mac.lower(),))
+        return row is not None
 
     # -- events / audit -----------------------------------------------------
 

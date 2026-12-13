@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **Get a message when an unknown device joins your network.** Under **Network → New-device alert** you can enter a webhook address (ntfy, a Telegram bot, Home Assistant and similar services all accept one). Netrex then sends one message the first time it ever sees a device — including a static-IP device that never asks for an address — with its MAC, IP, name and maker when known. It alerts once per device only: known devices, guest-voucher devices and guest-network guests never trigger it, and restarts do not repeat it. A **Send test** button checks your address before you rely on it, failures are noted in the Activity log, and your webhook address is never written to any log.
+
 ## [0.6.6] — 2026-12-13
 
 > **⚠️ تحذير / WARNING — 0.6.5**

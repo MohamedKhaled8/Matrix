@@ -49,6 +49,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallBanRequest, FirewallConfigUpdate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
+                         AlertConfigUpdate, AlertTestRequest,
                          GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
                          UplinkFailoverUpdate,
                          HistoryDelete,
@@ -3693,6 +3694,31 @@ def create_app(
             res = await guest_vlan_sync()
             err = "" if res.get("ok") else str(res.get("error") or "apply failed")
         return await _guest_vlan_payload(err)
+
+    # -- New-device webhook alert (issue #132) ----------------------------------
+    # The URL is returned to the authenticated admin (it is their setting to
+    # edit) but never logged anywhere — see quota/alerts.py.
+
+    @app.get("/api/network/alerts", dependencies=[Depends(_require_auth)])
+    async def get_alerts() -> dict[str, Any]:
+        return await service.get_alert_config()
+
+    @app.post("/api/network/alerts", dependencies=[Depends(_require_auth)])
+    async def set_alerts(body: AlertConfigUpdate) -> dict[str, Any]:
+        try:
+            return await service.set_alert_config(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/network/alerts/test", dependencies=[Depends(_require_auth)])
+    async def test_alerts(body: AlertTestRequest) -> dict[str, Any]:
+        try:
+            ok, error = await service.send_test_alert(body.webhook_url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not ok:
+            raise HTTPException(502, error or "delivery failed")
+        return {"ok": True}
 
     # -- Guest vouchers --------------------------------------------------------
 

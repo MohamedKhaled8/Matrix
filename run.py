@@ -1281,7 +1281,21 @@ class Gateway:
         finally:
             self.firewall.set_topology_override(None)
 
-    async def _persist_lease(self, mac: str, ip: str) -> None:
+    async def _alert_new_device(self, mac: str, ip: str, hostname: str = "",
+                                source: str = "dhcp", state: str = "pending",
+                                just_registered: bool = False) -> None:
+        """Fire the new-device webhook alert (issue #132) without ever
+        disturbing the tick: the service applies the noise rules and the
+        delivery itself runs as a background task."""
+        try:
+            await self.service.notify_new_device(
+                mac, ip, hostname=hostname, source=source, state=state,
+                just_registered=just_registered)
+        except Exception:  # noqa: BLE001
+            log.exception("new-device alert failed for %s", mac)
+
+    async def _persist_lease(self, mac: str, ip: str,
+                             hostname: str = "") -> None:
         try:
             await self.database.upsert_lease(mac, ip, self.cfg.dhcp.lease_hours)
             # Auto-register unknown MACs so they appear in the dashboard. With
@@ -1328,6 +1342,8 @@ class Gateway:
                                 f"New connection refused at DHCP: {mac} "
                                 f"({ip}) — STOP NEW CONNECTIONS is on",
                                 "warn")
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked")
                         else:
                             # Fragment unavailable (no root / no dnsmasq
                             # dir): fall back to the legacy registered +
@@ -1342,6 +1358,9 @@ class Gateway:
                                 f"New connection blocked: {dev.mac} ({ip}) "
                                 f"— STOP NEW CONNECTIONS is on (DHCP "
                                 f"refusal unavailable)", "warn", dev.id)
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked",
+                                just_registered=True)
                     return
                 elif (await self.service.decline_random_macs()
                         and self.service.is_random_mac(mac)):
@@ -1362,6 +1381,8 @@ class Gateway:
                                 f"New connection refused at DHCP: {mac} "
                                 f"({ip}) — randomized (privacy) MAC declined",
                                 "warn")
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked")
                         else:
                             # Fragment unavailable (no root / no dnsmasq
                             # dir): fall back to the legacy registered +
@@ -1376,6 +1397,9 @@ class Gateway:
                                 f"New connection blocked: {dev.mac} ({ip}) — "
                                 f"randomized (privacy) MAC declined (DHCP "
                                 f"refusal unavailable)", "warn", dev.id)
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked",
+                                just_registered=True)
                     return
                 elif await self.service.is_guest_mode():
                     # Guest mode is active: new guest devices are registered in the
@@ -1404,6 +1428,10 @@ class Gateway:
                         await self.database.add_event(
                             f"New GUEST on network: {dev.mac} ({ip}) — "
                             "awaiting admin approval", "info", dev.id)
+                    await self._alert_new_device(
+                        mac, ip, hostname,
+                        state="blocked" if guest_limit_reached else "pending",
+                        just_registered=True)
                 else:
                     # Brand-new device: mint its user in the DISABLED
                     # onboarding lock — 0 GB, no auto share, kernel-cut until
@@ -1415,6 +1443,9 @@ class Gateway:
                         f"New device on network: {dev.mac} ({ip}) — "
                         f"quota unassigned (0 GB, awaiting admin)",
                         "info", dev.id)
+                    await self._alert_new_device(
+                        mac, ip, hostname, state="pending",
+                        just_registered=True)
                 # A brand-new device must receive its allowance BEFORE the
                 # next evaluate_blocks run, or allowances.get(mac) returns 0.0
                 # and the device is instantly blocked for "quota exceeded".
@@ -1464,7 +1495,7 @@ class Gateway:
             return
         await self._purge_phantom_devices()
         seen: set[str] = set()
-        candidates: dict[str, list[tuple[int, str]]] = {}
+        candidates: dict[str, list[tuple[int, str, str]]] = {}
         for line in text.splitlines():
             parts = line.split()
             # format: <expiry-epoch> <mac> <ip> [hostname] [clientid]
@@ -1480,7 +1511,8 @@ class Gateway:
                 expiry = int(parts[0])
             except ValueError:
                 expiry = 0
-            candidates.setdefault(mac, []).append((expiry, ip))
+            host = parts[3] if len(parts) > 3 and parts[3] != "*" else ""
+            candidates.setdefault(mac, []).append((expiry, ip, host))
         reserved: dict[str, list[str]] = {}
         if any(len(c) > 1 for c in candidates.values()):
             try:
@@ -1492,8 +1524,10 @@ class Gateway:
                 reserved = {}
         for mac, cands in candidates.items():
             seen.add(mac)
-            await self._persist_lease(
-                mac, self._pick_lease_ip(cands, reserved.get(mac.lower(), [])))
+            ip = self._pick_lease_ip(
+                [(e, i) for e, i, _h in cands], reserved.get(mac.lower(), []))
+            host = next((h for _e, i, h in cands if i == ip and h), "")
+            await self._persist_lease(mac, ip, host)
         # Prune DB bindings for MACs dnsmasq no longer knows about (their lease
         # expired and wasn't renewed). Guarded on `seen` being non-empty so a
         # transiently empty lease file (dnsmasq just restarted) never wipes
@@ -1773,6 +1807,8 @@ class Gateway:
                     f"but not a DHCP client (static IP / router-gateway "
                     f"bypass); {tail}",
                     "warning", None)
+                await self._alert_new_device(
+                    r.mac, r.ip, source="arp", state="unmanaged")
         self._known_rogue_macs = seen
 
     async def _sync_static_hosts(self) -> None:
