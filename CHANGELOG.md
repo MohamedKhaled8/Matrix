@@ -10,6 +10,21 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [0.6.6] — 2026-12-13
 
+> **⚠️ تحذير / WARNING — 0.6.5**
+>
+> **العربية:** التحديث من داخل لوحة التحكم في الإصدار **0.6.5** به عطل. لا تحمّل 0.6.5، ومن يستخدمه يجب أن يثبّت **0.6.6** يدويًا مرة واحدة فقط:
+>
+> **English:** The in-dashboard updater in **0.6.5** is broken. Do not install 0.6.5. If you already run it, install **0.6.6** by hand, once:
+>
+> ```bash
+> cd /tmp && wget https://github.com/UserJoo9/Netrex/releases/download/v0.6.6/netrex_0.6.6_all.deb
+> sudo apt-get install ./netrex_0.6.6_all.deb
+> ```
+>
+> اتركه حتى ينتهي تمامًا، وبعدها يعمل التحديث من لوحة التحكم عادي. / Let it finish; afterwards dashboard updates work normally.
+>
+> لو انقطع الإنترنت بعد أي تحديث نفّذ / If internet is lost after any update, run: `sudo netrex-rescue full`
+
 Added:
 - **VPN state tags on every person and device.** While VPN sharing is on, **People & devices** shows a tag next to each person and device: *Through VPN*, *VPN-exempt* (skips the VPN), *VPN down, direct* (sharing is on but the tunnel is not up, so traffic goes out directly) or *Not through VPN* (outside the shared network, such as the guest VLAN). A person whose devices differ shows *Partly through VPN*. With VPN sharing switched off, no VPN tags are shown at all.
 - **Updates can no longer leave the gateway offline: automatic rollback.** Before every update (from the dashboard or from `apt`/`dnf`/`pacman`) Netrex saves a copy of the working version, your settings, the database and the network setup (LAN card, PPPoE, DHCP/DNS). After the update it checks the service, the dashboard, the LAN and, if the internet worked before, the internet for up to 5 minutes. If anything is not working it puts the saved version and settings back by itself, starts it again and shows you the reason on the dashboard and in the Activity log. The check runs outside the application, so it still works if the new version cannot start, and it also finishes after a power cut in the middle of an update. A version that was rolled back is not installed automatically again. This protects every update **after** the one that brings it; the update that installs it only saves the working version.
