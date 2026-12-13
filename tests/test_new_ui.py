@@ -672,3 +672,16 @@ def test_rebuild_keeps_open_panels_scroll_and_focus():
         capture_output=True, text=True, timeout=60,
     )
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_internet_card_sections_are_frames_not_collapsibles():
+    """'Automatic renewal' and 'Details and help' are always-visible frames: nothing to open, nothing to lose
+    on the 5 s refresh."""
+    src = (UI / "js" / "pages" / "internetWan.js").read_text(encoding="utf-8")
+    assert src.count('h("section", { class: "frame" }') == 2
+    for key in ("i.auto", "ln.details"):
+        assert f'h("h4", {{ class: "frame-t" }}, t("{key}"))' in src
+    assert 't("i.auto")),\n      h("p"' not in src
+    assert 'h("summary", { class: "sub" }, t("i.auto"))' not in src
+    assert 'h("summary", { class: "sub" }, t("ln.details"))' not in src
+    assert ".frame{" in (UI / "css" / "components.css").read_text(encoding="utf-8")
