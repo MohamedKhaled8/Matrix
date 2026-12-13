@@ -3865,3 +3865,28 @@ def test_admin_display_name_roundtrip_and_validation(client):
     assert c.post("/api/profile", json={"display_name": ""}).status_code == 200
     assert c.get("/api/dashboard").json()["admin_name"] == ""
     assert c.get("/api/me").json() == {"authenticated": True}
+
+
+def test_dashboard_vpn_route_tags(client):
+    """Per-device vpn_route: no tag while the share is off; once on, an exempt
+    device (own flag or its person's) reads 'exempt', the rest follow the tunnel
+    (no tunnel in tests -> 'down'); the box itself never gets a tag."""
+    c, _, _ = client
+    _login(c)
+    a = c.post("/api/devices", json={"mac": "aa:bb:cc:00:00:01", "name": "A"}).json()["id"]
+    b = c.post("/api/devices", json={"mac": "aa:bb:cc:00:00:02", "name": "B"}).json()["id"]
+    assert c.patch(f"/api/devices/{b}", json={"vpn_bypass": True}).status_code == 200
+
+    def routes():
+        devs = c.get("/api/dashboard").json()["devices"]
+        return {d["id"]: d["vpn_route"] for d in devs}, devs
+
+    r, devs = routes()
+    assert set(r.values()) == {""}
+    assert c.post("/api/network", json={"vpn_share": True}).status_code == 200
+    r, devs = routes()
+    assert r[b] == "exempt"
+    assert r[a] == "down"
+    assert all(d["vpn_route"] == "" for d in devs if d["gateway"])
+    c.post("/api/network", json={"vpn_share": False})
+    assert set(routes()[0].values()) == {""}
