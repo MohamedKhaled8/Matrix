@@ -3045,8 +3045,18 @@ class Gateway:
         cfg = await self.service.get_guest_vlan_config(self._lan_networks())
         ok = await asyncio.to_thread(
             self.guest_vlan.apply, cfg,
-            getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port)
+            getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port,
+            self._guest_portal_port())
         return {"ok": ok, "error": self.guest_vlan.last_error}
+
+    def _guest_portal_port(self) -> int:
+        """The plain-HTTP side door for pending guests (HTTPS mode only);
+        0 when there is none. Same condition as the listener in main()."""
+        web = self.cfg.web
+        port = int(getattr(web, "captive_http_port", 0) or 0)
+        if web.tls_certfile and web.tls_keyfile and port and port != web.port:
+            return port
+        return 0
 
     async def _sync_vpn_share(self) -> None:
         """Reconcile the VPN-share policy routing with the dashboard switch.
