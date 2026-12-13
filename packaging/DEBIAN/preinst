@@ -1,0 +1,29 @@
+#!/bin/bash
+# Netrex preinst - runs as root BEFORE the new files are unpacked, so the old,
+# working application is still in /opt/quota-manager. Save it: if the new
+# version turns out not to bring the gateway back (service, LAN, internet), the
+# update guard (scripts/update_guard.sh, started by the postinst) puts it back.
+# Never fails the install.
+set -u
+
+if [ "${1:-}" = "upgrade" ] && [ -d /opt/quota-manager/quota ]; then
+    G=/opt/quota-manager/scripts/update_guard.sh
+    if [ -f "$G" ]; then
+        timeout 180 bash "$G" snapshot code >/dev/null 2>&1 || true
+    else
+        # the installed version predates the guard: take the code snapshot by hand
+        # (same format the guard reads)
+        P=/var/lib/quota-gateway/rollback/pending
+        rm -rf "$P" 2>/dev/null
+        mkdir -p "$P" 2>/dev/null && chmod 700 /var/lib/quota-gateway/rollback "$P" 2>/dev/null
+        if tar -czf "$P/app.tar.gz" -C /opt/quota-manager \
+                --exclude=./.venv --exclude=./data --exclude=./logs . 2>/dev/null; then
+            V="$(sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' /opt/quota-manager/quota/version.py 2>/dev/null | head -1)"
+            printf 'txn=%s\ncode=ok\nfrom_version=%s\n' "$(date +%s)" "$V" > "$P/meta.env"
+        else
+            rm -rf "$P"
+        fi
+    fi
+fi
+
+exit 0

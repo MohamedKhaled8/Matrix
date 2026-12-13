@@ -55,7 +55,12 @@ if [ "$NO_DEPS" -eq 0 ]; then
     qm_install_pkgs "$PM" $PKGS || die "dependency install failed (re-run with --no-deps if you installed them manually)"
 fi
 
-# Upgrade: stop the live service, keep the venv (pip is incremental), replace the code.
+# Upgrade: first save the working application (the update guard puts it back if
+# the new version does not bring the gateway up), then stop the live service,
+# keep the venv (pip is incremental), replace the code.
+if [ -d "$APP_DIR/quota" ] && [ -f "$HERE/scripts/update_guard.sh" ]; then
+    APP_DIR="$APP_DIR" timeout 180 bash "$HERE/scripts/update_guard.sh" snapshot code >/dev/null 2>&1 || true
+fi
 systemctl stop "$SERVICE" "$OLD_SERVICE" 2>/dev/null || true
 mkdir -p "$APP_DIR"
 for item in run.py requirements-linux.txt LICENSE quota-manager.gpg netrex.gpg release-keyring.gpg core quota api web scripts bin; do

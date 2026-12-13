@@ -175,6 +175,41 @@ log()  { echo -e "\e[1;36m[gateway]\e[0m $*"; }
 warn() { echo -e "\e[1;33m[gateway]\e[0m $*"; }
 die()  { echo -e "\e[1;31m[gateway] $*\e[0m" >&2; exit 1; }
 wan_mode() { [ "$QUOTA_TOPOLOGY" = "wan" ]; }
+
+# --- update safety: do not re-apply what did not change ------------------------
+# This script runs on EVERY update. Re-activating the LAN card's NetworkManager
+# profile or restarting dnsmasq with identical settings only interrupts the
+# clients (and, on a single-NIC box, the PPPoE frames) for nothing. These helpers
+# compare before/after and act only on a real change.
+nm_snap() {  # $1 profile, $2 comma-separated nmcli fields
+    nmcli -t -f "$2" con show "$1" 2>/dev/null | tr '\n' '|'
+}
+nm_up_if_needed() {  # $1 profile, $2 snapshot taken BEFORE the changes, $3 fields
+    local after
+    after="$(nm_snap "$1" "$3")"
+    if [ -n "$2" ] && [ "$after" = "$2" ] \
+       && nmcli -t -g GENERAL.STATE con show "$1" 2>/dev/null | grep -qx activated; then
+        log "   NetworkManager profile '$1' already correct and active - not re-activating it"
+        return 0
+    fi
+    nmcli con up "$1" >/dev/null 2>&1 || true
+}
+dnsmasq_files_sum() {
+    # the files do not exist yet on a first install: cat then exits 1 and, with
+    # `set -o pipefail`, the `X="$(dnsmasq_files_sum)"` assignment below killed the script
+    { cat /etc/dnsmasq.conf /etc/dnsmasq.d/quota-gateway.conf /etc/dnsmasq.d/quota-dnslog.conf \
+        /etc/systemd/system/dnsmasq.service.d/network-online.conf 2>/dev/null || true; } | md5sum
+}
+DNSMASQ_SUM_BEFORE="$(dnsmasq_files_sum)"
+# restart dnsmasq only when its files changed or it is not running
+dnsmasq_restart_if_needed() {
+    if [ "$(dnsmasq_files_sum)" = "$DNSMASQ_SUM_BEFORE" ] && systemctl is-active --quiet dnsmasq 2>/dev/null; then
+        log "   dnsmasq configuration unchanged and running - not restarting it"
+        return 0
+    fi
+    systemctl restart dnsmasq || warn "dnsmasq restart failed — run manually"
+    DNSMASQ_SUM_BEFORE="$(dnsmasq_files_sum)"
+}
 # The NIC that dials PPPoE in WAN mode: the two-NIC layout's WAN_IF when set,
 # otherwise the single-NIC layout reuses LAN_IF (which also carries the client
 # subnet — PPPoE frames and the client alias coexist on one physical NIC).
@@ -390,6 +425,8 @@ if wan_mode; then
                        | awk -F: -v want="$LAN_IF" '$2 == want {print $1; exit}')" || true
         fi
         if [ -n "$profile" ]; then
+            NM_F="ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns"
+            nm_before="$(nm_snap "$profile" "$NM_F")"
             # Setting ipv4.addresses to ONE value replaces the whole list, so a
             # previous LAN-mode profile (uplink + alias) converges on re-run.
             nmcli con mod "$profile" ipv4.method manual \
@@ -403,7 +440,7 @@ if wan_mode; then
             nmcli con mod "$profile" +ipv4.addresses "$LAN_IP/$LAN_CIDR" >/dev/null 2>&1 \
                 || warn "nmcli could not add the router-admin alias $LAN_IP — the \
 router admin page (${WAN_GATEWAY:-192.168.1.1}) is unreachable from clients"
-            nmcli con up "$profile" >/dev/null 2>&1 || true
+            nm_up_if_needed "$profile" "$nm_before" "$NM_F"
         else
             if ! nmcli con show "quota-gateway" >/dev/null 2>&1; then
                 nmcli con add type ethernet con-name "quota-gateway" ifname "$LAN_IF" \
@@ -452,6 +489,8 @@ if command -v nmcli >/dev/null 2>&1 && nmcli general status >/dev/null 2>&1; the
                    | awk -F: -v want="$LAN_IF" '$2 == want {print $1; exit}')" || true
     fi
     if [ -n "$profile" ]; then
+        NM_F="ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns"
+        nm_before="$(nm_snap "$profile" "$NM_F")"
         nmcli con mod "$profile" ipv4.method manual \
             ipv4.addresses "$LAN_IP/$LAN_CIDR" \
             ipv4.gateway "$WAN_GATEWAY" ipv4.dns "$UPSTREAM_DNS" >/dev/null 2>&1 \
@@ -460,7 +499,7 @@ if command -v nmcli >/dev/null 2>&1 && nmcli general status >/dev/null 2>&1; the
         nmcli con mod "$profile" +ipv4.addresses "$CLIENT_IP/$LAN_CIDR" >/dev/null 2>&1 \
             || warn "nmcli could not add the client alias $CLIENT_IP — the quota \
 subnet needs it (add it in NetworkManager GUI)"
-        nmcli con up "$profile" >/dev/null 2>&1 || true
+        nm_up_if_needed "$profile" "$nm_before" "$NM_F"
     else
         # No NetworkManager profile owns this interface (fresh/minimal Kali, or
         # the NIC is unmanaged). The static uplink + the $CLIENT_IP client alias
@@ -514,6 +553,8 @@ if command -v nmcli >/dev/null 2>&1 && nmcli general status >/dev/null 2>&1; the
                    | awk -F: -v want="$LAN_IF" '$2 == want {print $1; exit}')" || true
     fi
     if [ -n "$profile6" ]; then
+        NM_F6="ipv6.method,ipv6.addresses,ipv6.ignore-auto-dns"
+        nm6_before="$(nm_snap "$profile6" "$NM_F6")"
         nmcli con mod "$profile6" ipv6.method auto >/dev/null 2>&1 || true
         # The box must not adopt its own gateway ULA (advertised as RDNSS) as ITS
         # resolver — the VPN client on the box would then query [ula]:53 and stall.
@@ -521,7 +562,7 @@ if command -v nmcli >/dev/null 2>&1 && nmcli general status >/dev/null 2>&1; the
         nmcli con mod "$profile6" -ipv6.addresses "$ULA_GW/64" >/dev/null 2>&1 || true
         nmcli con mod "$profile6" +ipv6.addresses "$ULA_GW/64" >/dev/null 2>&1 \
             || warn "nmcli could not persist the IPv6 gateway address $ULA_GW/64"
-        nmcli con up "$profile6" >/dev/null 2>&1 || true
+        nm_up_if_needed "$profile6" "$nm6_before" "$NM_F6"
     fi
 else
     static_fallback ipv6
@@ -647,7 +688,7 @@ systemctl daemon-reload
 # Validate before restarting; `set -e` would abort the whole script on a bad
 # config, but a broken dnsmasq.conf is a warning, not a reason to stop.
 if dnsmasq --test -C /etc/dnsmasq.d/quota-gateway.conf >/dev/null 2>&1; then
-    systemctl restart dnsmasq || warn "dnsmasq restart failed — run manually"
+    dnsmasq_restart_if_needed
 else
     warn "dnsmasq config did not validate — fix it before starting the app"
 fi
@@ -689,7 +730,7 @@ $CFG_HISTORY_LOG {
 }
 EOF
 if dnsmasq --test -C /etc/dnsmasq.d/quota-dnslog.conf >/dev/null 2>&1; then
-    systemctl restart dnsmasq || warn "dnsmasq restart failed — run manually"
+    dnsmasq_restart_if_needed
 else
     warn "dnsmasq query-log fragment did not validate — browsing history will be empty"
 fi

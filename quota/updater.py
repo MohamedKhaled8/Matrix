@@ -84,6 +84,59 @@ CHECKSUMS_NAME = "SHA256SUMS"
 SIGNATURE_NAME = "SHA256SUMS.sig"
 
 
+#: The update guard (scripts/update_guard.sh) saves the working version + the
+#: network/config state before an update and rolls back when the gateway does
+#: not come back. The INSTALLED copy is used: it is the known-good one.
+INSTALLED_GUARD = "/opt/quota-manager/scripts/update_guard.sh"
+GUARD_ROOT = Path("/var/lib/quota-gateway/rollback")
+GUARD_RESULT = Path("/var/lib/quota-gateway/update-result.json")
+
+#: English wording for the guard's reason codes (the dashboard translates the
+#: same codes itself; this text goes into the event log).
+GUARD_REASONS = {
+    "service-not-running": "the Netrex service did not start",
+    "dashboard-not-answering": "the dashboard did not answer",
+    "dnsmasq-down": "DHCP/DNS (dnsmasq) did not start",
+    "lan-down": "the LAN address was missing",
+    "no-internet": "the internet did not come back",
+    "manual": "a manual rollback was requested",
+}
+
+
+def read_guard_result(path: Path = GUARD_RESULT) -> dict[str, Any] | None:
+    """The guard's verdict on the last update (``None`` when there is none or
+    the file is unreadable). Values are plain strings."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("status"):
+        return None
+    return {k: str(v)[:300] for k, v in data.items()}
+
+
+def update_pending(root: Path = GUARD_ROOT, max_age_sec: float = 45 * 60) -> bool:
+    """True while the guard is still verifying an earlier update."""
+    try:
+        armed = Path(root) / "pending" / "armed"
+        return armed.exists() and time.time() - armed.stat().st_mtime < max_age_sec
+    except OSError:
+        return False
+
+
+def guard_snapshot(script: str = INSTALLED_GUARD, timeout: float = 240.0) -> bool:
+    """Save the working version before an install (best effort, bounded).
+    Returns whether a snapshot was taken; never raises."""
+    if not os.path.isfile(script):
+        return False
+    try:
+        proc = subprocess.run(["bash", script, "snapshot", "all"],
+                              capture_output=True, text=True, timeout=timeout)
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 class UpdateVerificationError(ValueError):
     """The release could not be authenticated."""
 
@@ -281,7 +334,10 @@ class Updater:
                  fetch_text: Callable[..., str] | None = None,
                  download: Callable[..., None] | None = None,
                  run_command: Callable[..., tuple[int, str]] | None = None,
-                 install_kind: str | None = None
+                 install_kind: str | None = None,
+                 snapshot: Callable[[], bool] | None = None,
+                 result_file: Path | None = None,
+                 guard_root: Path | None = None,
                  ) -> None:
         self.database = database
         self.repos = repo_candidates(repo)
@@ -295,6 +351,9 @@ class Updater:
         self._download = download or _download
         self._run_command = run_command or _run_command
         self._install_kind = install_kind
+        self._snapshot = snapshot or guard_snapshot
+        self._result_file = Path(result_file) if result_file else GUARD_RESULT
+        self._guard_root = Path(guard_root) if guard_root else GUARD_ROOT
         self._checking = False
         self._installing = False
         self._install_lock = asyncio.Lock()
@@ -357,6 +416,8 @@ class Updater:
         latest = s.get("latest_version", "")
         available = bool(latest) and _gt(latest, current)
         enabled = await self._enabled()
+        # tiny file reads, kept off the event loop like every other file IO
+        res, safe = await asyncio.to_thread(self._guard_info)
         return {
             "enabled": enabled,
             "auto_install": await self._auto_install(),
@@ -372,12 +433,75 @@ class Updater:
             "checking": self._checking,
             "installing": self._installing,
             "last_install": s.get("last_install", ""),
+            # the guard's verdict on the last update (ok / rolled_back /
+            # rollback_failed + reason code); `acked` = the admin dismissed it
+            "last_result": self._result_view(s, res),
+            # a version the guard rolled back is not auto-installed again
+            "blocked_version": s.get("blocked_version", ""),
+            "safe_update": safe or bool(s.get("guard_seen")),
         }
+
+    def _guard_info(self) -> tuple[dict[str, Any] | None, bool]:
+        return read_guard_result(self._result_file), os.path.isfile(INSTALLED_GUARD)
+
+    @staticmethod
+    def _result_view(s: dict[str, Any], res: dict[str, Any] | None) -> dict[str, Any] | None:
+        if res is None:
+            return None
+        res["acked"] = bool(res.get("at")) and res.get("at") == s.get("result_ack", "")
+        return res
+
+    async def ack_result(self) -> dict[str, Any]:
+        """Dismiss the banner for the current guard verdict."""
+        res = await asyncio.to_thread(read_guard_result, self._result_file)
+        s = await self._get_state()
+        if res is not None:
+            s["result_ack"] = res.get("at", "")
+            await self.database.set_setting("updates_state", json.dumps(s))
+        return await self.state()
+
+    async def absorb_result(self) -> None:
+        """Turn a new guard verdict into an event-log entry (once) and, after a
+        rollback, remember the failed version so auto-install skips it."""
+        res = await asyncio.to_thread(read_guard_result, self._result_file)
+        if res is None:
+            return
+        s = await self._get_state()
+        if s.get("result_seen") == res.get("at"):
+            return
+        status, frm, to = res.get("status"), res.get("from", "?"), res.get("to", "?")
+        why = GUARD_REASONS.get(res.get("reason", ""), res.get("reason", "") or "unknown")
+        if status == "ok":
+            await self.database.add_event(
+                f"Update to v{to} verified: gateway, LAN and internet are healthy", "info")
+        elif status == "rolled_back":
+            await self.database.add_event(
+                f"Update was rolled back to v{frm}: {why}. Your settings were kept; "
+                f"the update will not be installed automatically again", "warn")
+            # an outage that is still there after the rollback is not the new
+            # version's fault: do not blacklist it
+            if res.get("reason") == "no-internet" and res.get("internet_after") == "no":
+                s["blocked_version"] = ""
+            else:
+                s["blocked_version"] = to if parse_version(to) else ""
+        else:
+            await self.database.add_event(
+                f"Update failed and the automatic rollback could not restore the gateway "
+                f"({why}). Open a terminal and run: sudo bash "
+                f"/var/lib/quota-gateway/rollback/guard.sh status", "error")
+        s["result_seen"] = res.get("at", "")
+        s["guard_seen"] = True
+        await self.database.set_setting("updates_state", json.dumps(s))
+
 
     async def maybe_check(self) -> None:
         """Run a check when due (interval elapsed AND enabled). No-op otherwise
         — called from the maintenance tick, so a failure here must never
         disturb the loop (check_now catches everything)."""
+        try:
+            await self.absorb_result()
+        except Exception:  # noqa: BLE001 — a bad result file must not stop checks
+            log.exception("could not read the update guard result")
         if not await self._enabled():
             return
         s = await self._get_state()
@@ -433,7 +557,8 @@ class Updater:
                 await self.database.add_event(
                     f"Update available: v{self.current_version} → v{latest}",
                     "info")
-                if await self._auto_install():
+                if await self._auto_install() and \
+                        s.get("blocked_version", "") != latest:
                     try:
                         asyncio.get_running_loop().create_task(
                             self.install_latest())
@@ -461,6 +586,9 @@ class Updater:
         async with self._install_lock:
             if self._installing:
                 return {"ok": False, "reason": "already installing"}
+            if update_pending(self._guard_root):
+                # the previous update is still being verified (or rolled back)
+                return {"ok": False, "reason": "update-in-progress"}
             self._installing = True
             try:
                 st = await self.state()
@@ -468,6 +596,13 @@ class Updater:
                 if not st["available"]:
                     return {"ok": False, "reason": "no update available"}
                 release = await self._fetch_release()
+                # save the working version + network state first (the guard
+                # rolls back to it if the new version does not bring the
+                # gateway back); a missing guard never blocks the update
+                try:
+                    await asyncio.to_thread(self._snapshot)
+                except Exception:  # noqa: BLE001
+                    log.exception("pre-update snapshot failed")
                 ok, out = await asyncio.to_thread(
                     self._install_verified, release, latest, self.install_kind)
                 if not ok:

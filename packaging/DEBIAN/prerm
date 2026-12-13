@@ -1,14 +1,21 @@
 #!/bin/bash
 # Netrex prerm — runs as root before the package is removed/upgraded.
-# Stop + disable the gateway service so removing the package doesn't leave a
-# half-broken systemd unit pointing at files that are about to disappear.
-# The setup script also refuses to re-run while the service is live, so an
-# upgrade needs it stopped first.
+#
+# REMOVE: stop + disable the gateway service so removing the package doesn't leave
+# a half-broken systemd unit pointing at files that are about to disappear.
+#
+# UPGRADE: do NOT stop anything here. The old version keeps serving the LAN while
+# the new files are unpacked and the Python dependencies are installed; the
+# postinst (scripts/post_install.sh) stops the service only for the short moment
+# the setup script needs ("refuses to run while the service is live") and starts
+# the new version right after. Stopping it here used to leave every client
+# without DHCP/DNS for the whole download + pip install, and forever if that
+# step failed.
 set -euo pipefail
 
 SERVICE="netrex quota-gateway"   # both names: an old install only has the second
 
-if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
+if [ "$1" = "remove" ]; then
     systemctl stop $SERVICE 2>/dev/null || true
     systemctl disable $SERVICE 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true

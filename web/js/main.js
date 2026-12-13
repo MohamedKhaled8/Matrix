@@ -1,4 +1,5 @@
 import { h, icon, mount } from "./core/dom.js";
+import { updateBanner } from "./components/updateNotice.js";
 import { api, setUnauthorizedHandler } from "./core/api.js";
 import { startLive } from "./core/ws.js";
 import { t, setLang, getLang, num } from "./core/i18n.js";
@@ -176,7 +177,7 @@ function renderShell() {
             h("button", { type: "button", class: lang === "en" ? "on" : "", "aria-pressed": String(lang === "en"), onclick: () => setLangTo("en") }, "EN")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), title: t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), "aria-pressed": String(!privacyHidden()), onclick: () => { setPrivacyHidden(!privacyHidden()); rerender(); } }, icon(privacyHidden() ? "eyeoff" : "eye")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t("common.theme"), title: t("common.theme"), onclick: () => { setPref("theme", dark ? "light" : "dark"); rerender(true); } }, icon(dark ? "sun" : "moon")))),
-      page)));
+      updateBanner(ctx), page)));
 }
 function rerender(full) { if (full) { setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
 

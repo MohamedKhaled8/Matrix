@@ -2122,6 +2122,42 @@ When the repo is renamed, keep the apt `Origin`/`Label` in `apt-repo.yml`
 unchanged for that release: apt refuses a changed Label until
 `apt-get update --allow-releaseinfo-change`.
 
+### Update safety (automatic rollback)
+
+An update must never leave a gateway offline. `scripts/update_guard.sh` (one bash
+script, no Python, so it works when the new app cannot start):
+
+1. **Snapshot** (`snapshot code` from deb `preinst` / rpm `%pre` / arch `pre_upgrade` /
+   tarball `install.sh` / the in-app updater, while the OLD tree is on disk; `snapshot state`
+   from `post_install.sh`, before the setup script touches anything) into
+   `/var/lib/quota-gateway/rollback/pending`: `app.tar.gz` (code, not `.venv`/`data`/`logs`),
+   `etc.tar.gz` (config.yaml, units, dnsmasq/sysctl/nftables files, ppp peer + secrets, NetworkManager
+   profiles), a DB copy, ip/nft/nmcli dumps, `meta.env` (versions, `had_internet`, ppp up). A copy
+   of the guard itself is kept in `rollback/guard.sh`, outside the app folder. The first
+   caller of a transaction wins (reuse < 120 min); a deadman `systemd-run` timer arms the watch.
+2. **Watch** (`kick` from `post_install.sh`'s EXIT trap, or the deadman timer, or the boot unit
+   `netrex-update-guard.service` — `ConditionPathExists=…/pending/armed`): waits for the package
+   manager, then requires twice in a row: service active, dashboard port answers, dnsmasq active,
+   gateway IP on the LAN card, and (only if `had_internet=yes`) internet (ping 3 resolvers, then TCP 443)
+   within 300 s. Same version + healthy = silent clean-up.
+3. **Rollback** on failure: stop the service, restore the code and the tracked config files (files
+   the update added are removed), reload systemd, and only when the files really differ restart
+   `quota-wan-ppp` / reload NetworkManager / restart dnsmasq; start the service; re-check. The DB is never
+   swapped for a healthy one (restored only if damaged, or as a last resort when the app will not start).
+   Verdict in `/var/lib/quota-gateway/update-result.json` (`ok` / `rolled_back` / `rollback_failed`,
+   reason code). "Internet still down after the rollback" is reported but not blamed on the update.
+4. **App side** (`quota/updater.py`): `absorb_result()` (every tick via `maybe_check`) turns a new
+   verdict into one Activity event and, after a rollback, sets `blocked_version` so auto-install skips
+   it; `/api/updates` carries `last_result`, `blocked_version`, `safe_update`; `POST /api/updates/ack`
+   dismisses the banner (`web/js/components/updateNotice.js`). `install_latest` snapshots first and
+   refuses (`update-in-progress`) while the previous update is still being verified.
+
+Not undone by a rollback: the dpkg/rpm database still lists the new version (the app's own
+`__version__` is the truth the updater uses); Python packages upgraded in `.venv` stay. The first update
+that installs the guard only gets the code snapshot from `preinst`. Manual: `sudo bash
+/var/lib/quota-gateway/rollback/guard.sh status|rollback`. Tests: `tests/test_update_guard.py` (real shell,
+stub binaries), `tests/test_update_safety.py` (updater, packaging hooks, setup helpers).
+
 Tests: `tests/test_updater.py` (version math, CHANGELOG parse, check gate,
 install under systemd-run/apt fakes, the rename fallback order),
 `tests/test_apt_source.py` (apt source migration). The release workflow's GitHub check and
@@ -2681,15 +2717,17 @@ QuotaManager/
 ├── packaging/DEBIAN/
 │   ├── control.template      # Debian control file (Version rendered from quota/version.py)
 │   ├── transitional.control.template  # files-free quota-manager -> netrex (built by apt-repo.yml)
+│   ├── preinst               # upgrade: save the working app (update guard snapshot) BEFORE unpack
 │   ├── postinst              # thin wrapper -> scripts/post_install.sh deb
-│   └── prerm                 # stop + disable the gateway service on remove/upgrade
+│   └── prerm                 # stop + disable the gateway service on REMOVE only (upgrade keeps it running)
 ├── packaging/generic/install.sh   # tarball installer for any systemd distro (--no-deps, --uninstall)
 ├── packaging/rpm/netrex.spec.template          # Fedora/RHEL (noarch; %preun acts only on erase)
 ├── packaging/arch/{PKGBUILD,netrex.install}   # Arch (CI builds the .pkg.tar.zst with tar --zstd)
 ├── packaging/build_packages.sh   # builds deb+tarball+rpm+arch into dist/ (release.yml AND packaging-smoke.yml use it)
 ├── packaging/ci/smoke.sh     # installs/upgrades/removes a package inside a distro container
 ├── scripts/install_openwrt.sh # OpenWrt installer (apk on 25.12+, opkg before; experimental)
-├── scripts/post_install.sh   # shared post-install for deb/rpm/arch/tarball; writes .install-kind
+├── scripts/post_install.sh   # shared post-install for deb/rpm/arch/tarball; writes .install-kind; arms + kicks the update guard
+├── scripts/update_guard.sh   # update safety: snapshot, health check, automatic rollback (see "Update safety")
 ├── scripts/distro.sh         # package-manager detection + per-distro package names
 ├── config.yaml               # Linux gateway settings (dnsmasq + nftables)
 ├── run.py                    # gateway wiring: fast core boot (startup_core) + concurrent subsystems + uvicorn
@@ -2842,6 +2880,8 @@ QuotaManager/
     ├── test_schedules.py     # schedule time math, kernel batches, nftset fragment, service
     ├── test_latency_probe.py # ARP-RTT classifier math + sweep wiring (fakes)
     ├── test_wifi_probe.py    # airodump CSV parse + probe snapshot + thread smoke
+    ├── test_update_guard.py  # update_guard.sh as real shell: snapshot, health check, rollback
+    ├── test_update_safety.py # updater <-> guard result, packaging hooks, setup no-blip helpers
     ├── test_updater.py       # version math + CHANGELOG parse + GitHub check +
     │                         #   systemd-run/apt install (fakes, no network)
     ├── test_apt_source.py    # apt source -> new Pages address (fakes, tmp dir)
