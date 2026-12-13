@@ -99,8 +99,19 @@ export default function internet(ctx) {
       h("header", { class: "card-h" }, h("h3", {}, t("i.v6")), v6 ? h("div", { style: { display: "flex", gap: "8px", "flex-wrap": "wrap" } }, chip(v6.wan_ipv6_active ? "ok" : "", v6.wan_ipv6_active ? t("i.v6.active") : t("i.v6.inactive")), shareOn ? chip("warn", t("i.v6.notunneled")) : null) : null),
       v6 ? [kv([[t("i.v6.prefix"), v6.lan_prefix || "–", true], [t("i.v6.gw"), v6.lan_gateway || "–", true], [t("i.v6.mode"), v6.lan_mode || "–"], [t("i.v6.addr"), v6.wan_ipv6_address ? iso(v6.wan_ipv6_address) : "–", true],
         [t("i.v6.direct"), num(v6.direct_devices || 0, 0)], [t("i.v6.last"), v6.last_probe_time ? new Date(v6.last_probe_time * 1000).toLocaleString("en-GB") : t("i.v6.never")]]),
-        v6.last_probe_details ? h("p", { class: "sub", style: { "margin-top": "10px" } }, v6.last_probe_details) : null,
+        v6.last_probe_details ? h("p", { class: "sub", style: { "margin-top": "10px" } }, probeDetail(v6.last_probe_details)) : null,
         h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn ghost sm", onclick: probe }, t("i.v6.probe")))]
         : h("div", { class: "skeleton", style: { height: "140px" } })),
     tailscaleCard(ts, run, ctx)));
+}
+
+// The probe result text comes from the backend in English; show it in the UI language.
+function probeDetail(text) {
+  const s = String(text);
+  if (/^All IPv6 external probe targets unreachable$/.test(s)) return t("i.v6.det.none");
+  let m = /^TCP connect succeeded to (.+)$/.exec(s);
+  if (m) return t("i.v6.det.tcp").replace("{t}", m[1]);
+  m = /^ping -6 succeeded to (.+)$/.exec(s);
+  if (m) return t("i.v6.det.ping").replace("{t}", m[1]);
+  return s;
 }
