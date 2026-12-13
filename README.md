@@ -286,6 +286,22 @@ The dashboard checks for updates itself (**System → Updates**) and can install
 
 **Updates are safe.** Before updating, Netrex saves the working version, your settings and the network setup; afterwards it checks the service, the LAN and the internet for up to 5 minutes. If something is not working it goes back to the previous version by itself and tells you why (a banner on the dashboard and the Activity log). The first update that brings this feature only saves the working version. By hand: `sudo bash /var/lib/quota-gateway/rollback/guard.sh status` (or `rollback`).
 
+### If the internet is lost after an update
+
+Do this on the box itself (keyboard and screen, or SSH). Your users, devices and usage data are kept.
+
+```bash
+sudo netrex-rescue          # look at the state first (changes nothing)
+sudo netrex-rescue full     # put back the version saved before the update, then LAN mode (behind your router)
+sudo netrex-rescue lan      # only hang up PPPoE and use the router, keep this version
+sudo netrex-rescue restore  # only put back the saved version
+```
+
+If `netrex-rescue` is missing (very old install) or the box will not start it, install the previous version by hand: download `netrex_<version>_all.deb` of the old release from the GitHub releases page and run `sudo apt-get install --allow-downgrades ./netrex_<version>_all.deb`.
+The saved copy lives in `/var/lib/quota-gateway/rollback/` (`pending/` while an update runs, `last-good/` after a good one) and the result of the last update is `/var/lib/quota-gateway/update-result.json`. The same steps are shown in **System → Updates**.
+
+> Coming from 0.6.5? Its in-dashboard updater has a bug: install 0.6.6 once by hand with `sudo apt-get install ./netrex_0.6.6_all.deb`, after that the dashboard updater works.
+
 ```bash
 sudo apt-get update && sudo apt-get install --only-upgrade netrex   # update
 sudo apt remove netrex                                                    # remove, keep data

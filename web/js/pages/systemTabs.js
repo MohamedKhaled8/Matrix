@@ -171,6 +171,9 @@ export function updatesTab(ctx) {
         u.available && !off ? h("button", { type: "button", class: "btn primary", disabled: !!upd.busy || u.installing, onclick: confirmInstall }, u.installing || upd.busy === "install" ? t("upd.installing") : `${t("upd.install")} v${u.latest_version}`) : null,
         u.available && !off && (u.changelog || []).length ? h("button", { type: "button", class: "btn ghost", onclick: details }, t("upd.details")) : null)),
     h("section", { class: "card c12" },
+      h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("upd.help.title")), h("span", { class: "sub" }, t("upd.help.d")))),
+      h("ol", { class: "sub ltr-code", style: { "padding-inline-start": "20px", margin: "0", "line-height": "1.9" } }, [1, 2, 3, 4].map((i) => h("li", {}, t("upd.help." + i))))),
+    h("section", { class: "card c12" },
       h("header", { class: "card-h" }, h("h3", {}, t("upd.prefs"))),
       row(t("upd.enabled"), t("upd.enabled.d"), !!u.enabled, run("en", () => api.post("/api/updates", { enabled: !u.enabled }))),
       h("div", { style: { "border-top": "1px solid var(--line)" } }, row(t("upd.auto"), t("upd.auto.d"), !!u.auto_install, run("auto", () => api.post("/api/updates", { auto_install: !u.auto_install }))))));

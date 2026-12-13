@@ -2155,7 +2155,7 @@ script, no Python, so it works when the new app cannot start):
 Not undone by a rollback: the dpkg/rpm database still lists the new version (the app's own
 `__version__` is the truth the updater uses); Python packages upgraded in `.venv` stay. The first update
 that installs the guard only gets the code snapshot from `preinst`. Manual: `sudo bash
-/var/lib/quota-gateway/rollback/guard.sh status|rollback`. Tests: `tests/test_update_guard.py` (real shell,
+/var/lib/quota-gateway/rollback/guard.sh status|rollback`. The user-facing emergency command is `netrex-rescue` (`scripts/netrex-rescue.sh`): `lan` runs `quota/rescue.py` (topology.sh in LAN mode with the values from config.yaml, then writes config.yaml + the `topology`/`topology_source` settings only if it worked; on failure it still disables the PPPoE dial), `restore` calls `update_guard.sh rollback`, `full` does both. Tests: `tests/test_rescue.py`. Tests: `tests/test_update_guard.py` (real shell,
 stub binaries), `tests/test_update_safety.py` (updater, packaging hooks, setup helpers).
 
 Tests: `tests/test_updater.py` (version math, CHANGELOG parse, check gate,
@@ -2728,6 +2728,7 @@ QuotaManager/
 ├── scripts/install_openwrt.sh # OpenWrt installer (apk on 25.12+, opkg before; experimental)
 ├── scripts/post_install.sh   # shared post-install for deb/rpm/arch/tarball; writes .install-kind; arms + kicks the update guard
 ├── scripts/update_guard.sh   # update safety: snapshot, health check, automatic rollback (see "Update safety")
+├── scripts/netrex-rescue.sh  # `netrex-rescue status|lan|restore|full`: one emergency command (linked to /usr/local/sbin by post_install.sh); `quota/rescue.py` does the LAN switch with the app down
 ├── scripts/distro.sh         # package-manager detection + per-distro package names
 ├── config.yaml               # Linux gateway settings (dnsmasq + nftables)
 ├── run.py                    # gateway wiring: fast core boot (startup_core) + concurrent subsystems + uvicorn
