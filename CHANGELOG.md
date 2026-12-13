@@ -9,9 +9,9 @@ match it. Release notes are composed from a version's section below.)_
 ## [Unreleased]
 
 Fixed:
-- **The backup internet line now really takes over when the main line is PPPoE.** Before, Netrex could say it had switched to the backup line while all traffic still tried to leave through the dead main line, so the internet stayed down. The switch now works whatever kind of main line you have.
+- **Backup internet line: a new "Policy routing" option, EXPERIMENTAL and off by default.** With a PPPoE main line, the normal switch can fail: Netrex says it moved to the backup line while traffic still tries the dead main line. The new option (Network → backup line) switches with a separate routing table that works with any main line. It has not been tested on a real two-card box yet, so leave it off unless you can test it. When it is off, nothing changes. Netrex only ever removes routes and rules it created itself: a route of your own with the same number on another card (including the LAN card) is never touched.
 - **If the backup line itself fails while it is carrying your traffic and the main line is already back, traffic returns to the main line at once** instead of waiting out the full "wait before returning" delay with no internet.
-- **Turning the backup line off, or changing which network card it uses, no longer leaves old routing behind** that could keep traffic pinned to the wrong line.
+- **Turning the backup line off, or changing which network card it uses, no longer leaves old routing behind (Netrex's own only)** that could keep traffic pinned to the wrong line.
 - **If the gateway restarts while the main line is already down, the backup line can still take over** instead of waiting for the main line to come back once first.
 - **The LAN network card can no longer be picked as the main or backup internet line**, and a card name that does not exist on the gateway is refused with a clear message instead of failing silently later.
 

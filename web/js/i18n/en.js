@@ -332,6 +332,8 @@ export default {
   "n.up.interval": "Check every (seconds)",
   "n.up.fails": "Failed checks before switching",
   "n.up.delay": "Wait before switching back (seconds)",
+  "n.up.policy": "Policy routing (experimental)",
+  "n.up.policy.d": "Switch with a separate routing table instead of a route metric, so it also works when the main line is PPPoE. Not yet tested on real two-card hardware: leave off unless you can test it, and keep a way to reach the gateway.",
   "n.up.delay.h": "The main line must answer without a gap this long.",
   "n.up.healthy": "Working",
   "n.up.down": "Down",

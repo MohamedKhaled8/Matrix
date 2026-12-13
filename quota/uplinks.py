@@ -13,8 +13,12 @@ has a static one) stands by. A health probe per line decides:
   primary is already answering, traffic returns at once instead of waiting
   out the delay.
 
-The switch is policy routing, not a metric fight: a dedicated routing table
-(``FAILOVER_TABLE``) holds ``default via <backup gateway> dev <backup>`` plus
+Two ways to switch, chosen by ``policy_routing`` (off by default):
+
+* default: one ``metric 5`` default route via the backup (the 0.6.x behaviour).
+  It does NOT win against a PPPoE primary (pppd's default is metric 0);
+* ``policy_routing`` (EXPERIMENTAL, not yet tested on a real two-card box):
+  a dedicated routing table (``FAILOVER_TABLE``) holds ``default via <backup gateway> dev <backup>`` plus
 copies of the directly-connected routes (so LAN/uplink subnets stay local),
 and one ``ip rule`` at ``FAILOVER_RULE_PREF`` points at it. The rule is
 consulted before the main table, so the switch works whatever metric the
@@ -53,9 +57,9 @@ RunCommand = Callable[[list[str]], tuple[int, str]]
 Probe = Callable[[str, list[str], float], bool]
 
 SETTING_KEY = "uplink_failover"
-#: Legacy (<=0.6.6) failover installed a metric-5 default route in the main
-#: table. Kept only so leftovers from that version are recognised, adopted
-#: and cleaned up; new switches never create one.
+#: The default switch is a metric-5 default route in the main table. Only
+#: routes with this metric ON THE BACKUP CARD (or the card Netrex recorded
+#: installing it on) are ever treated as ours; anything else is left alone.
 FAILOVER_METRIC = 5
 #: Dedicated routing table + rule preference for the backup line. The VPN
 #: share divert rule is pref 1000 / table 200 (quota/vpnshare.py) and the
@@ -72,6 +76,7 @@ DEFAULTS: dict[str, Any] = {
     "interval_s": 10,
     "fail_count": 3,
     "failback_delay_s": 60,
+    "policy_routing": False,
 }
 _IF_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
@@ -114,7 +119,8 @@ def normalize(raw: dict[str, Any] | None, lan_interface: str = "") -> dict[str, 
     healthy so failover would never fire (issue #127)."""
     src = dict(DEFAULTS)
     src.update({k: v for k, v in (raw or {}).items() if k in DEFAULTS})
-    out: dict[str, Any] = {"enabled": bool(src["enabled"])}
+    out: dict[str, Any] = {"enabled": bool(src["enabled"]),
+                           "policy_routing": bool(src["policy_routing"])}
     for key in ("backup_interface", "primary_interface"):
         val = str(src[key] or "").strip()
         if val and not _IF_RE.match(val):
@@ -206,6 +212,8 @@ class UplinkMonitor:
         self.error = ""
         self._both_down_logged = False
         self._seen_primary = False
+        # What Netrex itself installed (mode/dev/via): cleanup is limited to this.
+        self._installed: dict[str, Any] | None = None
 
     # -- kernel state ------------------------------------------------------
     def _routes(self) -> list[dict[str, Any]]:
@@ -226,10 +234,19 @@ class UplinkMonitor:
         rows = parse_default_routes(out) if code == 0 else []
         return rows[0] if rows else None
 
-    def _legacy_routes(self, routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Metric-5 defaults left by <=0.6.6, on ANY device (issue #127:
-        cleanup must not only look at the currently configured backup)."""
-        return [r for r in routes if r["metric"] == FAILOVER_METRIC]
+    def _legacy_routes(self, routes: list[dict[str, Any]],
+                       devs: set[str]) -> list[dict[str, Any]]:
+        """Metric-5 defaults on the given devices ONLY. A metric-5 default on
+        any other card (an admin's or NetworkManager's static route, the
+        LAN card, ...) is never ours and is never touched."""
+        return [r for r in routes
+                if r["metric"] == FAILOVER_METRIC and r["dev"] and r["dev"] in devs]
+
+    def _owned_devs(self, backup: str) -> set[str]:
+        devs = {backup} if backup else set()
+        if self._installed and self._installed.get("dev"):
+            devs.add(self._installed["dev"])
+        return devs
 
     def _backup_gateway(self, cfg: dict[str, Any], routes: list[dict[str, Any]]) -> str:
         if cfg["backup_gateway"]:
@@ -241,8 +258,30 @@ class UplinkMonitor:
         m = re.search(r"\bvia (\d+\.\d+\.\d+\.\d+)", out or "") if code == 0 else None
         return m.group(1) if m else ""
 
-    def _switch_to_backup(self, gw: str, backup: str) -> str:
-        """Install table + rule (table first, rule last). '' or an error."""
+    def _switch_to_backup(self, cfg: dict[str, Any], gw: str, backup: str) -> str:
+        """Switch traffic to the backup line with the configured mechanism.
+        '' or an error. Records what was installed, so cleanup can prove it."""
+        policy = bool(cfg.get("policy_routing"))
+        err = self._policy_switch(gw, backup) if policy else self._metric_switch(gw, backup)
+        if not err:
+            self._installed = {"mode": "policy" if policy else "metric",
+                               "dev": backup, "via": gw}
+        return err
+
+    def _metric_switch(self, gw: str, backup: str) -> str:
+        # `ip route replace` would silently overwrite ANOTHER card's metric-5
+        # default (same destination + metric): refuse instead of taking
+        # over a route that is not ours.
+        for r in self._routes():
+            if r["metric"] == FAILOVER_METRIC and r["dev"] not in ("", backup):
+                return (f"another default route with metric {FAILOVER_METRIC} exists on "
+                        f"{r['dev']} — enable policy routing or change that route")
+        code, out = self.run(["ip", "route", "replace", "default", "via", gw,
+                              "dev", backup, "metric", str(FAILOVER_METRIC)])
+        return f"could not switch the default route: {(out or '').strip()}" if code else ""
+
+    def _policy_switch(self, gw: str, backup: str) -> str:
+        """Experimental: install table + rule (table first, rule last)."""
         code, out = self.run(["ip", "route", "replace", "table", str(FAILOVER_TABLE),
                               "default", "via", gw, "dev", backup])
         if code != 0:
@@ -264,11 +303,11 @@ class UplinkMonitor:
                 return f"could not switch to the backup line: {(out or '').strip()}"
         return ""
 
-    def _teardown(self, routes: list[dict[str, Any]]) -> str:
-        """Remove rule + table + any legacy metric-5 route, whatever device
-        they point at. '' when the kernel is clean, else an error (the
-        caller keeps its state and retries next cycle)."""
+    def _policy_teardown(self) -> str:
+        """Remove OUR rule (pref 2000 -> table 201 only) and, only when that
+        rule was present or we installed the table ourselves, the table."""
         err = ""
+        ours = self._rule_present()
         for _ in range(4):                      # in case duplicates piled up
             if not self._rule_present():
                 break
@@ -277,16 +316,31 @@ class UplinkMonitor:
             if code != 0:
                 err = f"could not remove the backup routing rule: {(out or '').strip()}"
                 break
-        if not err and self._table_default() is not None:
+        installed = bool(self._installed and self._installed.get("mode") == "policy")
+        if not err and (ours or installed) and self._table_default() is not None:
             code, out = self.run(["ip", "route", "flush", "table", str(FAILOVER_TABLE)])
             if code != 0:
                 err = f"could not clear the backup routing table: {(out or '').strip()}"
-        for r in self._legacy_routes(routes):
+        return err
+
+    def _metric_teardown(self, routes: list[dict[str, Any]], backup: str) -> str:
+        """Remove the metric-5 default, only on the configured backup device
+        or the one we recorded installing it on."""
+        err = ""
+        for r in self._legacy_routes(routes, self._owned_devs(backup)):
             args = ["default"] + (["via", r["via"]] if r["via"] else []) + \
                    ["dev", r["dev"], "metric", str(FAILOVER_METRIC)]
             code, out = self.run(["ip", "route", "del"] + args)
             if code != 0 and not err:
                 err = f"could not remove the old backup route: {(out or '').strip()}"
+        return err
+
+    def _teardown(self, routes: list[dict[str, Any]], backup: str) -> str:
+        """Undo a switch made by Netrex. '' when clean, else an error (the
+        caller keeps its state and retries next cycle)."""
+        err = self._policy_teardown() or self._metric_teardown(routes, backup)
+        if not err:
+            self._installed = None
         return err
 
     def status(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -315,7 +369,7 @@ class UplinkMonitor:
         if not cfg.get("enabled") or not backup:
             # disabled (or backup cleared): leave nothing behind, even if
             # the failover state points at a device no longer configured.
-            err = self._teardown(routes)
+            err = self._teardown(routes, backup)
             self.error = err
             if not err:
                 self.active, self.fails, self.ok_since = "primary", 0, None
@@ -325,36 +379,52 @@ class UplinkMonitor:
         # Reconcile with the kernel: adopt a switch we (or a previous
         # version / process) already made; drop state that no longer
         # matches the configured backup line.
+        policy = bool(cfg.get("policy_routing"))
         rule = self._rule_present()
         table_default = self._table_default() if rule else None
-        legacy = self._legacy_routes(routes)
-        if rule and table_default and table_default["dev"] == backup:
+        # Only a metric-5 default on the configured backup card can be ours.
+        legacy = [r for r in self._legacy_routes(routes, {backup}) if r["via"]]
+        live_policy = bool(rule and table_default and table_default["dev"] == backup)
+        if policy and live_policy:
             self.active = "backup"            # restart/reload mid-failover
-        elif rule or legacy:
-            # Rule without a matching table default (broken leftover), a
-            # switch to a backup device that is no longer configured, or a
-            # legacy metric-5 route: migrate a live legacy switch to policy
-            # routing, otherwise tear the stale state down.
-            live_legacy = [r for r in legacy if r["dev"] == backup and r["via"]]
-            if not rule and live_legacy and (self.active == "backup"
-                                             or not self._seen_primary):
-                # A live switch made by <=0.6.6 (or adopted after a
-                # restart): migrate it to policy routing in place.
-                err = self._switch_to_backup(live_legacy[0]["via"], backup)
-                if not err:
-                    err = self._teardown_legacy(routes)
-                self.error = err
-                if err:
-                    return events
-                self.active = "backup"
-            else:
-                err = self._teardown(routes)
-                self.error = err
-                if err:
-                    return events
-                self.active = "primary"
+            self._installed = self._installed or {"mode": "policy", "dev": backup,
+                                                  "via": table_default["via"]}
+        elif not policy and legacy and (self.active == "backup" or not self._seen_primary
+                                        or self._installed):
+            self.active = "backup"            # restart/reload mid-failover
+            self._installed = self._installed or {"mode": "metric", "dev": backup,
+                                                  "via": legacy[0]["via"]}
+        elif policy and legacy and (self.active == "backup" or not self._seen_primary):
+            # A live switch made by <=0.6.6 (or adopted after a restart):
+            # migrate it to policy routing in place, then drop the old route.
+            err = self._switch_to_backup(cfg, legacy[0]["via"], backup)
+            if not err:
+                err = self._metric_teardown(routes, backup)
+            self.error = err
+            if err:
+                return events
+            self.active = "backup"
+        elif not policy and live_policy:
+            # The experimental mode was switched off while failed over:
+            # move to the plain route first, then remove our rule + table.
+            err = self._switch_to_backup(cfg, table_default["via"], backup)
+            if not err:
+                err = self._policy_teardown()
+            self.error = err
+            if err:
+                return events
+            self.active = "backup"
+        elif rule or (self._installed and self.active != "backup"):
+            # Our rule without a usable table, a switch to a card no longer
+            # configured, or a stale record: remove what we can prove is ours.
+            err = self._teardown(routes, backup)
+            self.error = err
+            if err:
+                return events
+            self.active = "primary"
         elif self.active == "backup":
             self.active = "primary"           # someone removed the switch
+            self._installed = None
 
         # remember the primary line (it owns the default route while healthy)
         if cfg.get("primary_interface"):
@@ -393,7 +463,7 @@ class UplinkMonitor:
             if not gw:
                 self.error = f"no gateway known for {backup} — set it in the backup line settings"
                 return events
-            err = self._switch_to_backup(gw, backup)
+            err = self._switch_to_backup(cfg, gw, backup)
             if err:
                 self.error = err
                 return events
@@ -407,7 +477,7 @@ class UplinkMonitor:
         if not b_ok and p_ok:
             # Backup died while the primary is already answering: go back
             # now instead of blackholing for the whole failback delay.
-            err = self._teardown(routes)
+            err = self._teardown(routes, backup)
             if err:
                 self.error = err
                 return events
@@ -423,7 +493,7 @@ class UplinkMonitor:
             self.ok_since = now
         if now - self.ok_since < cfg["failback_delay_s"]:
             return events
-        err = self._teardown(routes)
+        err = self._teardown(routes, backup)
         if err:
             self.error = err
             return events
@@ -431,16 +501,6 @@ class UplinkMonitor:
         self._log(events, f"Primary line {primary_name} is back — traffic returned from "
                           f"{backup}. Open connections reset once.", "info", now_iso, change=True)
         return events
-
-    def _teardown_legacy(self, routes: list[dict[str, Any]]) -> str:
-        err = ""
-        for r in self._legacy_routes(routes):
-            args = ["default"] + (["via", r["via"]] if r["via"] else []) + \
-                   ["dev", r["dev"], "metric", str(FAILOVER_METRIC)]
-            code, out = self.run(["ip", "route", "del"] + args)
-            if code != 0 and not err:
-                err = f"could not remove the old backup route: {(out or '').strip()}"
-        return err
 
     def _log(self, events: list[tuple[str, str]], text: str, level: str,
              now_iso: str, change: bool = False) -> None:

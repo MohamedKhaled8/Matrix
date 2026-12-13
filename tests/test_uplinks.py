@@ -16,6 +16,7 @@ from quota.service import QuotaService
 
 def _cfg(**kw):
     base = {"enabled": True, "backup_interface": "eth1", "fail_count": 3,
+            "policy_routing": True,
             "failback_delay_s": 60}
     base.update(kw)
     return up.normalize(base)
@@ -294,6 +295,114 @@ def test_legacy_metric5_switch_is_adopted_and_migrated():
     assert m.active == "backup"
     assert h.effective_default_dev() == "eth1"                    # policy rule
     assert not any("metric 5" in r for r in h.routes)             # legacy gone
+
+
+FOREIGN = ["default via 10.9.9.1 dev eth2 metric 5",           # another card
+           "default via 192.168.1.254 dev eth0 metric 5"]       # the LAN card
+
+
+def _fail_over_and_back(h, m, cfg):
+    _tick(h, m, cfg)
+    h.up["eth0"] = False
+    for _ in range(3):
+        _tick(h, m, cfg)
+    h.up["eth0"] = True
+    for _ in range(8):
+        _tick(h, m, cfg)
+
+
+@pytest.mark.parametrize("mode", [
+    dict(enabled=False),                                  # failover off
+    dict(enabled=False, backup_interface=""),             # never configured
+    dict(policy_routing=True), dict(policy_routing=True, fail=False),
+])
+def test_foreign_metric5_routes_are_never_touched(mode):
+    """Hundreds of gateways: a static/NetworkManager metric-5 default on
+    another card or on the LAN card must survive start-up, failover,
+    failback and disabling (review of #131)."""
+    mode = dict(mode)
+    fail = mode.pop("fail", True)
+    h = Host()
+    h.routes += FOREIGN
+    cfg = _cfg(**mode) if mode.get("enabled", True) else up.normalize(
+        {"enabled": False, "backup_interface": mode.get("backup_interface", "eth1")})
+    m = h.mon()
+    if fail and cfg["enabled"]:
+        _fail_over_and_back(h, m, cfg)
+    else:
+        for _ in range(4):
+            _tick(h, m, cfg)
+    _tick(h, m, up.normalize({"enabled": False, "backup_interface": "eth1"}))
+    for route in FOREIGN:
+        assert route in h.routes, route
+    assert h.rules == [] and h.table == []
+
+
+def test_metric_mode_refuses_to_overwrite_a_foreign_metric5_default():
+    h = Host()
+    h.routes.append(FOREIGN[0])
+    cfg = _cfg(policy_routing=False)
+    m = h.mon()
+    _tick(h, m, cfg)
+    h.up["eth0"] = False
+    for _ in range(4):
+        _tick(h, m, cfg)
+    assert m.active == "primary" and "eth2" in m.error
+    assert FOREIGN[0] in h.routes
+
+
+def test_foreign_rule_and_table_are_not_ours_to_remove():
+    """A rule at pref 2000 pointing elsewhere, or a table 201 nobody told us
+    about, stays when failover is off or never switched."""
+    h = Host()
+    h.rules.append((up.FAILOVER_RULE_PREF, "300"))
+    h.table.append("default via 10.1.1.1 dev eth2")
+    m = h.mon()
+    off = up.normalize({"enabled": False, "backup_interface": "eth1"})
+    on = _cfg()
+    for cfg in (off, on, on, off):
+        _tick(h, m, cfg)
+    assert (up.FAILOVER_RULE_PREF, "300") in h.rules
+    assert h.table == ["default via 10.1.1.1 dev eth2"]
+    assert m.active == "primary"
+
+
+def test_default_mode_uses_metric5_route_and_cleans_up():
+    h, cfg = Host(), _cfg(policy_routing=False)
+    m = h.mon()
+    _tick(h, m, cfg)
+    h.up["eth0"] = False
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup"
+    assert "default via 192.168.8.1 dev eth1 metric 5" in h.routes
+    assert h.rules == [] and h.table == []            # no policy routing used
+    h.up["eth0"] = True
+    for _ in range(8):
+        _tick(h, m, cfg)
+    assert m.active == "primary"
+    assert not any("metric 5" in r for r in h.routes)
+
+
+def test_default_mode_adopts_restart_and_policy_off_migrates_back():
+    h = Host()
+    h.routes.append("default via 192.168.8.1 dev eth1 metric 5")
+    m = h.mon()
+    _tick(h, m, _cfg(policy_routing=False))
+    assert m.active == "backup"
+    # experimental mode on -> migrated to policy routing
+    _tick(h, m, _cfg())
+    assert h.rules and not any("metric 5" in r for r in h.routes)
+    # and off again -> back to the plain route, our rule + table gone
+    _tick(h, m, _cfg(policy_routing=False))
+    assert h.rules == [] and h.table == []
+    assert "default via 192.168.8.1 dev eth1 metric 5" in h.routes
+    assert m.active == "backup"
+
+
+def test_policy_routing_is_off_by_default():
+    assert up.normalize({})["policy_routing"] is False
+    assert up.normalize({"policy_routing": True})["policy_routing"] is True
 
 
 def test_lan_interface_rejected_as_either_line():
