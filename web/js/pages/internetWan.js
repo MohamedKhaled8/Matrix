@@ -1,5 +1,6 @@
 // WAN topology card: the box dials PPPoE itself ("strong" mode) or keeps the router uplink (LAN).
-// A mistake here can cut the internet, so every apply/revert is a two-step action with the full warning shown.
+// A mistake here can cut the internet, so every apply is a two-step action with the full warning shown.
+// The "WAN mode" switch is the ONLY mode control: off + Apply goes back to LAN (no separate revert button).
 import { h } from "../core/dom.js";
 import { t, iso, privacyHidden } from "../core/i18n.js";
 import { api } from "../core/api.js";
@@ -67,7 +68,7 @@ async function track(ctx, target) {
     const phase = progressPhase(target, w, !!w);
     const dg = w && w.ppp_diag;
     s.prog = { target, phase, fail: "" };
-    if (phase === "done") { s.prog.done = true; ctx.touch(); await ctx.refresh(); setTimeout(() => { if (token === progToken) { s.prog = null; ctx.touch(); } }, 6000); return; }
+    if (phase === "done") { s.prog.done = true; if (!s.dirty) s.on = target === "wan"; ctx.touch(); await ctx.refresh(); setTimeout(() => { if (token === progToken) { s.prog = null; ctx.touch(); } }, 6000); return; }
     if (target === "wan" && dg && ["auth-failed", "no-nic"].includes(dg.code) && Date.now() - t0 > 20000) { s.prog = { target, phase, fail: "wan.diag." + dg.code }; ctx.touch(); return; }
     ctx.touch();
   }
@@ -111,8 +112,11 @@ export default function wanCard(ctx) {
     try {
       const body = { topology: target };
       if (target === "wan") { body.pppoe_user = s.user.trim(); body.pppoe_password = s.pass; body.wan_if = s.wanIf.trim(); }
-      await api.post("/api/wan", body); s.dirty = false; s.pass = ""; s.note = ""; toast(t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan")); track(ctx, target);
-    } catch (e) { s.dirty = false; s.applyError = e.message; toast(`${t("dr.failed")}: ${String(e.message).split("\n")[0]}`, "bad"); }
+      await api.post("/api/wan", body);
+      // The switch IS the mode: after a successful apply it shows the mode just applied (off after going back to LAN),
+      // even while the gateway restarts and /api/wan cannot be read yet.
+      s.on = target === "wan"; s.dirty = false; s.pass = ""; s.note = ""; toast(t(target === "wan" ? "wan.applied.wan" : "wan.applied.lan")); track(ctx, target);
+    } catch (e) { s.on = desired; s.dirty = false; s.applyError = e.message; toast(`${t("dr.failed")}: ${String(e.message).split("\n")[0]}`, "bad"); }
     finally { s.applying = false; s.loaded = false; await ctx.refresh(); ctx.touch(); }
   };
   const warn = (which) => s.armed === which ? h("p", { class: "banner warn", role: "alert" }, t(which === "wan" ? "wan.warn.wan" : "wan.warn.lan")) : null;
@@ -171,7 +175,6 @@ export default function wanCard(ctx) {
     s.armed ? warn(s.armed) : null,
     h("div", { class: "fa", style: { "margin-top": "14px" } },
       h("button", { type: "button", class: "btn " + (s.armed === (on ? "wan" : "lan") ? "danger" : "primary"), disabled: working || nothingToApply, onclick: () => apply(on ? "wan" : "lan") }, working ? t("wan.applying") : s.armed === (on ? "wan" : "lan") ? t("dr.confirm") : t("wan.apply")),
-      on && (desired || live) ? h("button", { type: "button", class: "btn ghost", disabled: working, onclick: () => apply("lan") }, s.armed === "lan" ? t("dr.confirm") : t("wan.revert")) : null,
       dirty ? h("button", { type: "button", class: "btn ghost", onclick: () => { s.dirty = false; s.on = desired; s.loaded = false; ctx.touch(); } }, t("wan.cancel")) : null),
     h("hr", { class: "sep" }),
     h("h4", {}, t("wan.guide")),

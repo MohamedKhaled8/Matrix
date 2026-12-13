@@ -578,3 +578,19 @@ def test_wan_buttons_locked_while_working():
     src = _wan_js()
     assert "disabled: working || nothingToApply" in src
     assert "s.testing ? h(" in src and "spin()" in src
+
+
+def test_wan_switch_is_the_only_mode_control():
+    """Going back to LAN: there is no separate revert button that left the
+    'WAN mode' switch ON. The switch is the single control, and a successful
+    apply puts it where the applied mode is (off after LAN)."""
+    src = _wan_js()
+    assert "wan.revert" not in src
+    assert 'apply("lan")' not in src
+    assert 's.on = target === "wan"' in src
+    assert "s.on = desired" in src  # a failed apply snaps back to the real mode
+    from pathlib import Path
+    for lang in ("en", "ar"):
+        i18n = Path(__file__).resolve().parents[1].joinpath(
+            f"web/js/i18n/{lang}.js").read_text(encoding="utf-8")
+        assert '"wan.revert"' not in i18n

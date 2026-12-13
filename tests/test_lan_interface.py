@@ -130,3 +130,39 @@ def test_validate_rejects_same_name_new_ifindex(tmp_path):
     with pytest.raises(LanResolutionError, match="identity changed"):
         validate_lan(LanSelection("enp2s0", 8, "gateway"), gateway_cidr=None,
                      run=network.run, sysfs_net=tmp_path)
+
+
+def test_virtual_nic_with_unknown_operstate_is_a_lan_card(tmp_path):
+    """Issue #124: VMware/virtio NICs report operstate 'unknown' with a live
+    carrier. Requiring 'up' found no LAN card, so the switch back to LAN failed."""
+    network = FakeNetwork(tmp_path, {"eth0": _link(2, operstate="unknown")})
+    assert resolve_lan(_request(), run=network.run, sysfs_net=tmp_path).name == "eth0"
+    validate_lan(LanSelection("eth0", 2, "x"), gateway_cidr=None,
+                 run=network.run, sysfs_net=tmp_path)
+
+
+def test_down_operstate_still_loses(tmp_path):
+    network = FakeNetwork(tmp_path, {"eth0": _link(2, operstate="down")})
+    with pytest.raises(LanResolutionError, match="no active"):
+        resolve_lan(_request(), run=network.run, sysfs_net=tmp_path)
+
+
+def test_single_nic_saved_as_wan_card_is_still_the_lan_card(tmp_path):
+    """Single-NIC WAN with the WAN card field set to that same card."""
+    network = FakeNetwork(tmp_path, {"eth0": _link(2, operstate="unknown")})
+    selection = resolve_lan(_request(wan_interface="eth0"), run=network.run,
+                            sysfs_net=tmp_path)
+    assert selection.name == "eth0"
+
+
+def test_dedicated_wan_card_is_still_excluded(tmp_path):
+    network = FakeNetwork(tmp_path, {"eth0": _link(2), "eth1": _link(3)})
+    assert resolve_lan(_request(wan_interface="eth1"), run=network.run,
+                       sysfs_net=tmp_path).name == "eth0"
+
+
+def test_tie_prefers_last_applied_card(tmp_path):
+    network = FakeNetwork(tmp_path, {"eno1": _link(2), "enp2s0": _link(3)})
+    assert resolve_lan(_request(last_applied="enp2s0"), run=network.run,
+                       sysfs_net=tmp_path).name == "enp2s0"
+

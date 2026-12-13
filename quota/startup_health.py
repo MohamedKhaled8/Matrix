@@ -93,6 +93,23 @@ def _ensure_dns_redirect6(run: RunCommand, ipv6_prefix: str) -> None:
                  f"ip6 saddr {ipv6_prefix} {proto} dport 53 redirect to :53"])
 
 
+def _ensure_ppp_mss_clamp(run: RunCommand) -> None:
+    """Re-add the ppp0 TCP MSS clamp the setup script's NAT table carries.
+
+    PPPoE has a 1492 MTU; without the clamp clients keep sending 1500-byte
+    TCP segments with DF set and many sites stall after the handshake (looks
+    like "no internet" for most HTTPS). A table rebuilt by this self-heal used
+    to come back without it. Matches nothing in LAN mode (no ppp0)."""
+    code, out = run(["nft", "list", "chain", NFT_TABLE, "postrouting"])
+    if code != 0 or ("ppp0" in out and "maxseg" in out):
+        return
+    code, out = run(["nft", "add", "rule", NFT_TABLE, "postrouting",
+                     'oifname "ppp0" tcp flags syn tcp option maxseg size set rt mtu'])
+    if code != 0:
+        log.warning("ensure_nat_table: could not add the ppp0 MSS clamp: %s",
+                    out.strip())
+
+
 def ensure_nat_table(
     client_subnet: str,
     *,
@@ -118,7 +135,8 @@ def ensure_nat_table(
             _ensure_dns_redirect6(run, ipv6_prefix)
         return True
 
-    if not _table_exists(run):
+    recreated = not _table_exists(run)
+    if recreated:
         log.warning("quota_nat table missing — recreating (client_subnet=%s)",
                     client_subnet)
         for args in (
@@ -150,6 +168,8 @@ def ensure_nat_table(
 
     if ipv6_prefix:
         _ensure_dns_redirect6(run, ipv6_prefix)
+    if recreated:
+        _ensure_ppp_mss_clamp(run)
     log.info("ensure_nat_table: quota_nat table ready (masquerade %s)", client_subnet)
     return True
 
@@ -306,7 +326,8 @@ def _log_error_once(key: str, message: str) -> None:
 def _persist_nm_addresses(run: RunCommand, iface: str,
                           addresses: list[str],
                           ipv6_addresses: list[str] | None = None,
-                          uplink_gateway: str = "") -> bool:
+                          uplink_gateway: str = "",
+                          pppoe_card: bool = False) -> bool:
     """Persist app-owned addresses in a reusable NetworkManager profile."""
     ipv6_addresses = ipv6_addresses or []
     code, state = run(["nmcli", "-g", "RUNNING", "general"])
@@ -357,9 +378,50 @@ def _persist_nm_addresses(run: RunCommand, iface: str,
         return False
     desired_v4 = list(dict.fromkeys(_nm_list(current_v4) + addresses))
     desired_v6 = list(dict.fromkeys(_nm_list(current_v6) + ipv6_addresses))
+    # IPv6 method of the card. LAN mode: "auto" (the box learns the router's
+    # IPv6 on this card). WAN (PPPoE) mode: the ISP's IPv6 arrives on ppp0, and
+    # on a single-NIC box this card also carries the PPPoE session, so NM must
+    # not run SLAAC/DHCPv6 on it: static ULA only ("manual"), or link-local.
+    if pppoe_card:
+        method6_want = "manual" if desired_v6 else "link-local"
+    else:
+        method6_want = "auto"
+
+    def _get(prop: str) -> str:
+        code_p, out_p = run(["nmcli", "-g", prop, "connection", "show", "uuid",
+                             connection_uuid])
+        return out_p.strip() if code_p == 0 else ""
+
+    # Nothing to change -> touch nothing. This runs at start AND on every 60 s
+    # LAN reconcile (both modes). Since 0.6.5 (the escaped-IPv6 fix made the
+    # modify succeed) it re-applied the card every ~70 s with no change, and
+    # in single-NIC WAN mode that card carries the PPPoE session.
+    reasons: list[str] = []
+    if desired_v4 != _nm_list(current_v4):
+        reasons.append("IPv4 addresses")
+    if desired_v6 != _nm_list(current_v6):
+        reasons.append("IPv6 addresses")
+    if _get("ipv4.method") != "manual":
+        reasons.append("IPv4 method")
+    if _get("ipv6.method") != method6_want:
+        reasons.append(f"IPv6 method -> {method6_want}")
+    if uplink_gateway and _get("ipv4.gateway") != uplink_gateway:
+        reasons.append("IPv4 gateway")
+    code, active_uuid = run(["nmcli", "-g", "GENERAL.CON-UUID", "device",
+                             "show", iface])
+    active_uuid = active_uuid.strip() if code == 0 else ""
+    if active_uuid == "--":
+        active_uuid = ""
+    if active_uuid != connection_uuid:
+        reasons.append("profile not active")
+    if not reasons:
+        return True
+    log.info("NetworkManager profile on %s needs an update (%s) - applying",
+             iface, ", ".join(reasons))
+
     command = ["nmcli", "connection", "modify", "uuid", connection_uuid,
                "ipv4.method", "manual", "ipv4.addresses", ",".join(desired_v4),
-               "ipv6.method", "auto"]
+               "ipv6.method", method6_want]
     if uplink_gateway:
         command += ["ipv4.gateway", uplink_gateway]
     if desired_v6:
@@ -372,11 +434,6 @@ def _persist_nm_addresses(run: RunCommand, iface: str,
 
     # A device with no active profile needs a connection activation; an active
     # device can reapply the updated profile without tearing down its link.
-    code, active_uuid = run(["nmcli", "-g", "GENERAL.CON-UUID", "device",
-                             "show", iface])
-    active_uuid = active_uuid.strip() if code == 0 else ""
-    if active_uuid == "--":
-        active_uuid = ""
     if active_uuid == connection_uuid:
         code, out = run(["nmcli", "device", "reapply", iface])
     else:
@@ -407,6 +464,7 @@ def ensure_network_infrastructure(
     wan_interface: str = "",
     expect_ipv6: bool = False,
     problems: list[str] | None = None,
+    pppoe_card: bool = False,
 ) -> bool:
     """Verify critical network settings survive reboots / NM reconnections.
 
@@ -456,7 +514,7 @@ def ensure_network_infrastructure(
             persistent.append(f"{uplink_ip}/{lan_cidr}")
         persistent_v6 = [f"{ipv6_gateway}/64"] if ipv6_gateway else []
         if not _persist_nm_addresses(run, iface, persistent, persistent_v6,
-                                     uplink_gateway):
+                                     uplink_gateway, pppoe_card=pppoe_card):
             problems.append(f"the network manager would not save the addresses on {iface}")
             ok = False
 

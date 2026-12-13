@@ -819,8 +819,31 @@ not installed — WAN mode cannot dial. Install the 'ppp' package, then re-run."
     # few seconds after a drop and allows ONE session per username (We/ETIS);
     # an instant re-dial lands as a second session and gets a dead 100.127.x
     # address or no PADO at all. lcp-echo-*: notice a dead session in ~60 s.
-    if [ -n "$PPPOE_USER" ]; then
-        cat > /etc/ppp/peers/quota-wan <<EOF
+    # An UPDATE re-runs this step on a box that is already dialing. Rewriting
+    # the files and `systemctl restart`ing the dial dropped every client's
+    # internet on every update, and the instant re-dial landed as a SECOND
+    # session the ISP answers with a dead 100.127.x address or no PADO (one
+    # session per username). So: render everything to temp files, install only
+    # what really changed, and leave a running dial alone when nothing did.
+    PPP_STAGE="$(mktemp -d)"
+    PPP_CHANGED=0
+    # Never downgrade working credentials on an update: post_install.sh reads
+    # them back from the peer/secrets, and a failed read (odd characters in the
+    # password) must not overwrite the working files with an empty password or
+    # a credential-less 'noauth' peer.
+    _PEER_USER="$(sed -n 's/^user "\(.*\)"$/\1/p' /etc/ppp/peers/quota-wan 2>/dev/null | head -1 || true)"
+    PPP_KEEP_SECRETS=0
+    if [ -z "$PPPOE_USER" ] && [ -n "$_PEER_USER" ]; then
+        PPPOE_USER="$_PEER_USER"
+        PPP_KEEP_SECRETS=1
+        warn "no PPPoE login passed — keeping the existing one ($PPPOE_USER)"
+    elif [ -n "$PPPOE_USER" ] && [ -z "$PPPOE_PASSWORD" ] \
+            && grep -qF "\"$PPPOE_USER\" *" /etc/ppp/chap-secrets 2>/dev/null; then
+        PPP_KEEP_SECRETS=1
+        warn "no PPPoE password passed — keeping the saved one for $PPPOE_USER"
+    fi
+    {
+        cat <<EOF
 # Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
@@ -837,42 +860,33 @@ mru 1492
 noipdefault
 hide-password
 noauth
-user "$PPPOE_USER"
 EOF
-        cat > /etc/ppp/chap-secrets <<EOF
-"$PPPOE_USER" * "$PPPOE_PASSWORD" *
-EOF
-        cat > /etc/ppp/pap-secrets <<EOF
-"$PPPOE_USER" * "$PPPOE_PASSWORD" *
-EOF
-        chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets
-    else
-        cat > /etc/ppp/peers/quota-wan <<EOF
-# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
-plugin pppoe.so
-$PPP_IF
-persist
-maxfail 0
-holdoff 20
-lcp-echo-interval 10
-lcp-echo-failure 6
-defaultroute
-replacedefaultroute
-usepeerdns
-mtu 1492
-mru 1492
-noipdefault
-hide-password
-noauth
-EOF
+        if [ -n "$PPPOE_USER" ]; then printf 'user "%s"\n' "$PPPOE_USER"; fi
+    } > "$PPP_STAGE/peer"
+    _ppp_install() {   # _ppp_install <staged> <target> <mode>
+        if ! cmp -s "$1" "$2"; then
+            install -m "$3" "$1" "$2"
+            PPP_CHANGED=1
+        fi
+    }
+    mkdir -p /etc/ppp/peers
+    _ppp_install "$PPP_STAGE/peer" /etc/ppp/peers/quota-wan 644
+    if [ -n "$PPPOE_USER" ] && [ "$PPP_KEEP_SECRETS" = 0 ]; then
+        printf '"%s" * "%s" *\n' "$PPPOE_USER" "$PPPOE_PASSWORD" > "$PPP_STAGE/secrets"
+        _ppp_install "$PPP_STAGE/secrets" /etc/ppp/chap-secrets 600
+        _ppp_install "$PPP_STAGE/secrets" /etc/ppp/pap-secrets 600
+    fi
+    chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets 2>/dev/null || true
+    if [ -z "$PPPOE_USER" ]; then
         warn "PPPOE_USER/PPPOE_PASSWORD not set — dialing with 'noauth', which most \
 ISP lines reject. Set both and re-run to dial properly."
     fi
     # The systemd unit: auto-redial at boot + after a crash. pppd itself retries
-    # forever (persist + maxfail 0); Restart=always is a safety net.
+    # forever (persist + maxfail 0); Restart=always is a safety net. Keep this
+    # unit text identical to the one scripts/topology.sh writes.
     PPPD_BIN="$(qm_pppd_bin || true)"
     if [ -n "$PPPD_BIN" ]; then
-        cat > /etc/systemd/system/quota-wan-ppp.service <<EOF
+        cat > "$PPP_STAGE/unit" <<EOF
 [Unit]
 Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
@@ -892,15 +906,37 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 EOF
+        # A unit-only change needs no re-dial: systemd uses it from the next
+        # start, and the running session is left alone.
+        _DIAL_CHANGED="$PPP_CHANGED"
+        _ppp_install "$PPP_STAGE/unit" /etc/systemd/system/quota-wan-ppp.service 644
+        PPP_CHANGED="$_DIAL_CHANGED"
         systemctl daemon-reload
         systemctl enable quota-wan-ppp >/dev/null 2>&1 \
             || warn "could not enable quota-wan-ppp.service"
-        systemctl restart quota-wan-ppp 2>/dev/null \
-            || warn "could not start quota-wan-ppp.service — check 'journalctl -u quota-wan-ppp -f'"
-        log "   quota-wan-ppp.service enabled + started (ppp0 = public IP)"
+        if systemctl is-active --quiet quota-wan-ppp && [ "$PPP_CHANGED" = 0 ]; then
+            log "   quota-wan-ppp is dialing with unchanged settings — left running (no drop)"
+        else
+            if systemctl is-active --quiet quota-wan-ppp; then
+                # Settings changed: stop -> wait for pppd to send its PADT and
+                # exit -> let the ISP drop the old session -> start. Never an
+                # instant `restart` (see above).
+                systemctl stop quota-wan-ppp >/dev/null 2>&1 || true
+                for _ in $(seq 1 15); do
+                    pgrep -f "pppd call quota-wan" >/dev/null 2>&1 || break
+                    sleep 1
+                done
+                sleep 10
+            fi
+            systemctl reset-failed quota-wan-ppp >/dev/null 2>&1 || true
+            systemctl start quota-wan-ppp 2>/dev/null \
+                || warn "could not start quota-wan-ppp.service — check 'journalctl -u quota-wan-ppp -f'"
+            log "   quota-wan-ppp.service enabled + started (ppp0 = public IP)"
+        fi
     else
         warn "pppd not found — skipping quota-wan-ppp.service. Install the 'ppp' package and re-run."
     fi
+    rm -rf "$PPP_STAGE"
 else
     # LAN mode (including a WAN -> LAN re-run): the dial MUST be torn down.
     # v18 bug: WAN mode enabled + started quota-wan-ppp but there was NO
