@@ -387,6 +387,7 @@ mru 1492
 noipdefault
 hide-password
 noauth
+debug
 user "$PPPOE_USER"
 EOF
         cat > /etc/ppp/chap-secrets <<EOF
@@ -414,6 +415,7 @@ mru 1492
 noipdefault
 hide-password
 noauth
+debug
 EOF
         warn "PPPOE_USER not set — dialing with 'noauth', which most ISP lines reject"
     fi
@@ -432,6 +434,9 @@ StartLimitIntervalSec=0
 Type=simple
 Restart=always
 RestartSec=5
+# pppd exits with 5 when systemctl stop sends it SIGTERM (systemd prints that as
+# "status=5/NOTINSTALLED"): a normal stop, not a failure.
+SuccessExitStatus=5
 # pppd aborts ("Interface is not up") when the card is still down at boot; bring
 # it up first so a power-cut boot does not depend on who configures the NIC.
 ExecStartPre=-/bin/sh -c 'ip link set dev $PPP_IF up'

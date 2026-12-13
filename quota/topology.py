@@ -290,11 +290,16 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
     # over (live box: connected, "Modem hangup" 30 s later, new session). That
     # is almost always a second dialer on the same username (the router not in
     # bridge mode, or another box) kicking this one, so waiting never helps.
-    hangups = sum(1 for lw in low if "modem hangup" in lw
-                  or "connection terminated" in lw)
+    # One real drop logs BOTH "Modem hangup" and "Connection terminated", so
+    # count each kind separately and take the larger: a single drop is not
+    # "flapping". A live box showed ~10 sessions in a row that each lived 30 s
+    # and were then hung up by the ISP (PADT), with no auth/IPCP line at all.
+    hangups = max(sum(1 for lw in low if "modem hangup" in lw),
+                  sum(1 for lw in low if "connection terminated" in lw))
     if hangups >= 2 and not (link_up and ppp_ip and internet):
+        why = last("modem hangup", "connection terminated")
         return {"stage": "session", "code": "flapping",
-                "detail": last("modem hangup", "connection terminated")}
+                "detail": f"{hangups}x: {why}" if why else str(hangups)}
     if link_up and ppp_ip and not is_cgnat(ppp_ip):
         if internet:
             return {"stage": "ok", "code": "ok", "detail": ""}
@@ -324,7 +329,7 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
 
 
 def read_pppoe_journal(run_command: RunCommand | None = None,
-                       lines: int = 60) -> str:
+                       lines: int = 300) -> str:
     """Tail of the PPPoE dial unit's log (empty when unreadable)."""
     run = run_command or _default_run_command
     # -b: this boot only. Lines from before a power cut / reboot describe a
@@ -351,7 +356,11 @@ def is_cgnat(address: str) -> bool:
 
 
 #: pppd options every WAN peer file must carry (see scripts/topology.sh).
-PPP_PEER_OPTIONS = ("holdoff 20", "lcp-echo-interval 10", "lcp-echo-failure 6")
+#: ``debug`` makes pppd log every LCP/auth/IPCP packet to the journal (the
+#: password is hidden by ``hide-password``), so a dial that dies before it
+#: gets an address shows WHY (auth refused, no LCP reply, ...) next time.
+PPP_PEER_OPTIONS = ("holdoff 20", "lcp-echo-interval 10", "lcp-echo-failure 6",
+                    "debug")
 
 
 def ensure_ppp_peer_options(path: str = "/etc/ppp/peers/quota-wan",

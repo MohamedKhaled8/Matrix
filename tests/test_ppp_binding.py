@@ -75,6 +75,7 @@ _OLD_UNIT = ("[Unit]\nDescription=Netrex PPPoE WAN (dial eno1 -> ppp0)\n"
 def test_hardening_adds_both_lines_once():
     new = harden_service_text(_OLD_UNIT, "eno1")
     assert "StartLimitIntervalSec=0" in new
+    assert "SuccessExitStatus=5" in new      # pppd's exit 5 = clean SIGTERM stop
     assert "ExecStartPre=-/bin/sh -c 'ip link set dev eno1 up'" in new
     assert harden_service_text(new, "eno1") == new          # idempotent
     assert harden_service_text("garbage", "eno1") == "garbage"

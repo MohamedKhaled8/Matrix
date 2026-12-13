@@ -372,7 +372,8 @@ def test_diagnose_pppoe_flags_repeated_isp_hangups():
     """Live box: connected, 'Modem hangup' 30 s later, re-connected with a new
     session — another dialer on the same username is kicking this one."""
     journal = ("PPP session is 42690\nModem hangup\nConnection terminated.\n"
-               "Sent PADT\nPPP session is 7065\n")
+               "Sent PADT\nPPP session is 7065\nModem hangup\n"
+               "Connection terminated.\nSent PADT\nPPP session is 7066\n")
     d = diagnose_pppoe(True, "10.1.2.3", False, journal)
     assert (d["stage"], d["code"]) == ("session", "flapping")
     # a healthy line is never called flapping, even with old hangups in the log
@@ -450,3 +451,32 @@ def test_pppoe_journal_is_read_for_this_boot_only():
     seen = []
     read_pppoe_journal(run_command=lambda argv: (seen.append(argv), (0, "x"))[1])
     assert "-b" in seen[0]
+
+
+def test_a_single_isp_drop_is_not_called_flapping():
+    one = "PPP session is 1\nModem hangup\nConnection terminated.\nSent PADT\n"
+    assert diagnose_pppoe(False, "", False, one)["code"] == "stalled"
+
+
+def test_ten_short_sessions_with_no_auth_line_are_flapping_with_a_count():
+    """Live box after a power cut: 'Connect: ppp0 <--> ens33', 30 s later
+    'Modem hangup / Connection terminated / Sent PADT', ten times."""
+    block = ("Connect: ppp0 <--> ens33\nModem hangup\n"
+             "Connection terminated.\nSent PADT\n")
+    d = diagnose_pppoe(False, "", False, block * 10)
+    assert (d["stage"], d["code"]) == ("session", "flapping")
+    assert d["detail"].startswith("10x")
+    # no router proof needed, and the router proof still wins when present
+    assert diagnose_pppoe(False, "", False, block * 10,
+                          router_online=True)["code"] == "router-dialing"
+
+
+def test_peer_options_include_debug_so_the_journal_shows_auth_and_ipcp(tmp_path):
+    from quota.topology import PPP_PEER_OPTIONS, ensure_ppp_peer_options
+    assert "debug" in PPP_PEER_OPTIONS
+    peer = tmp_path / "quota-wan"
+    peer.write_text("plugin pppoe.so\neth0\nholdoff 20\nlcp-echo-interval 10\n"
+                    "lcp-echo-failure 6\n")
+    assert ensure_ppp_peer_options(str(peer)) is True
+    assert "debug" in peer.read_text().split()
+    assert ensure_ppp_peer_options(str(peer)) is False       # idempotent

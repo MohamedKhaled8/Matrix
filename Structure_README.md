@@ -1273,7 +1273,7 @@ router the moment it switches. It runs once per start and writes an Activity
 event. The dial unit also gets `StartLimitIntervalSec=0` and
 `ExecStartPre=-ip link set dev <nic> up` (written by `topology.sh`, and added to
 older units at start by `ppp_binding.ensure_service_hardening` with a
-daemon-reload only, never a restart). Verified with fakes only, not on a real
+daemon-reload only, never a restart). Peer option `debug` (auto-added to existing peers) logs LCP/auth/IPCP to the journal, `SuccessExitStatus=5` because pppd exits 5 on SIGTERM (systemd labels it NOTINSTALLED). `diagnose_pppoe` counts real drops (max of 'Modem hangup' / 'Connection terminated' lines, not their sum). Verified with fakes only, not on a real
 PPPoE line.
 
 ### Request body inspection by the WAF

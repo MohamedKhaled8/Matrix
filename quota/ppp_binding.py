@@ -130,6 +130,8 @@ def harden_service_text(text: str, interface: str) -> str:
         return text
     if "StartLimitIntervalSec" not in text:
         text = text.replace("[Unit]\n", "[Unit]\nStartLimitIntervalSec=0\n", 1)
+    if "SuccessExitStatus" not in text:
+        text = text.replace("[Service]\n", "[Service]\nSuccessExitStatus=5\n", 1)
     if "ip link set dev" not in text and _IFACE.fullmatch(interface):
         text = text.replace(
             "[Service]\n",
