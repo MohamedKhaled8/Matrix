@@ -39,12 +39,18 @@ def test_disabled_needs_nothing_and_defaults_are_off():
 
 
 class Host:
-    """Fake kernel: a default-route table + per-interface link health."""
+    """Fake kernel: main-table defaults, policy rules, the failover table,
+    connected routes, and per-interface link health."""
 
     def __init__(self):
         self.routes = ["default via 192.168.1.1 dev eth0 metric 100",
                        "default via 192.168.8.1 dev eth1 metric 600"]
-        self.up = {"eth0": True, "eth1": True}
+        self.connected = ["192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.2",
+                          "192.168.8.0/24 dev eth1 proto kernel scope link src 192.168.8.2",
+                          "10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.1"]
+        self.rules = []          # [(pref, lookup)]
+        self.table = []          # routes in the failover table
+        self.up = {"eth0": True, "eth1": True, "ppp0": True}
         self.cmds = []
         self.now = 1000.0
 
@@ -52,6 +58,38 @@ class Host:
         self.cmds.append(argv)
         if argv[:5] == ["ip", "-4", "route", "show", "default"]:
             return 0, "\n".join(self.routes) + "\n"
+        if argv[:4] == ["ip", "-4", "rule", "show"]:
+            lines = ["0:\tfrom all lookup local"]
+            lines += [f"{p}:\tfrom all lookup {t}" for p, t in sorted(self.rules)]
+            lines.append("32766:\tfrom all lookup main")
+            return 0, "\n".join(lines) + "\n"
+        if argv[:3] == ["ip", "rule", "add"]:
+            pref = int(argv[argv.index("pref") + 1])
+            lookup = argv[argv.index("lookup") + 1]
+            if (pref, lookup) in self.rules:
+                return 2, "RTNETLINK answers: File exists"
+            self.rules.append((pref, lookup))
+            return 0, ""
+        if argv[:3] == ["ip", "rule", "del"]:
+            pref = int(argv[argv.index("pref") + 1])
+            lookup = argv[argv.index("lookup") + 1]
+            if (pref, lookup) not in self.rules:
+                return 2, "RTNETLINK answers: No such file or directory"
+            self.rules.remove((pref, lookup))
+            return 0, ""
+        if argv[:6] == ["ip", "-4", "route", "show", "table", str(up.FAILOVER_TABLE)]:
+            return 0, "\n".join(r for r in self.table if r.startswith("default")) + "\n"
+        if argv[:5] == ["ip", "-4", "route", "show", "scope"]:
+            return 0, "\n".join(self.connected) + "\n"
+        if argv[:5] == ["ip", "route", "replace", "table", str(up.FAILOVER_TABLE)]:
+            route = " ".join(argv[5:])
+            key = route.split(" dev ")[0]
+            self.table = [r for r in self.table if r.split(" dev ")[0] != key]
+            self.table.append(route)
+            return 0, ""
+        if argv[:5] == ["ip", "route", "flush", "table", str(up.FAILOVER_TABLE)]:
+            self.table = []
+            return 0, ""
         if argv[:3] == ["ip", "route", "replace"]:
             self.routes = [r for r in self.routes if "metric 5" not in r]
             self.routes.append(" ".join(argv[3:]))
@@ -67,6 +105,17 @@ class Host:
     def mon(self):
         return up.UplinkMonitor(run=self.run, probe=self.probe, clock=lambda: self.now)
 
+    def effective_default_dev(self):
+        """Where a new connection actually leaves: failover rule first
+        (pref 2000 < main 32766), else lowest-metric main default."""
+        if (up.FAILOVER_RULE_PREF, str(up.FAILOVER_TABLE)) in self.rules:
+            for r in self.table:
+                if r.startswith("default"):
+                    return r.split(" dev ")[1].split()[0]
+        best = min(up.parse_default_routes("\n".join(self.routes)),
+                   key=lambda r: r["metric"], default=None)
+        return best["dev"] if best else ""
+
 
 def _tick(h, m, cfg, secs=10):
     h.now += secs
@@ -81,7 +130,10 @@ def test_fails_over_after_threshold_then_fails_back_after_delay():
     assert _tick(h, m, cfg) == [] and _tick(h, m, cfg) == []     # 2 fails: not yet
     ev = _tick(h, m, cfg)                                         # 3rd: switch
     assert m.active == "backup" and ev and "switched to the backup" in ev[0][0]
-    assert "default via 192.168.8.1 dev eth1 metric 5" in h.routes
+    assert h.effective_default_dev() == "eth1"
+    assert any(r.startswith("default via 192.168.8.1 dev eth1") for r in h.table)
+    # connected subnets stay local in the failover table
+    assert any(r.startswith("10.0.0.0/24 dev eth0") for r in h.table)
     assert m.status(cfg)["last_change"]
     # primary returns: no failback until it has been steady for the delay
     h.up["eth0"] = True
@@ -90,7 +142,8 @@ def test_fails_over_after_threshold_then_fails_back_after_delay():
     assert m.active == "backup"
     ev = _tick(h, m, cfg, secs=20)
     assert m.active == "primary" and "is back" in ev[0][0]
-    assert not any("metric 5" in r for r in h.routes)
+    assert h.effective_default_dev() == "eth0"
+    assert h.rules == [] and h.table == []
 
 
 def test_flapping_primary_does_not_fail_back():
@@ -118,7 +171,7 @@ def test_no_switch_when_backup_is_also_down_and_logged_once():
     _tick(h, m, cfg)
     h.up.update(eth0=False, eth1=False)
     evs = [_tick(h, m, cfg) for _ in range(6)]
-    assert m.active == "primary" and not any("metric 5" in r for r in h.routes)
+    assert m.active == "primary" and h.rules == [] and h.table == []
     assert sum(len(e) for e in evs) == 1 and "Both internet lines are down" in evs[2][0][0]
 
 
@@ -138,16 +191,18 @@ def test_needs_a_gateway():
 
 def test_restart_mid_failover_is_adopted_and_disable_cleans_up():
     h, cfg = Host(), _cfg()
-    h.routes.append("default via 192.168.8.1 dev eth1 metric 5")
+    h.rules.append((up.FAILOVER_RULE_PREF, str(up.FAILOVER_TABLE)))
+    h.table.append("default via 192.168.8.1 dev eth1")
     m = h.mon()
     _tick(h, m, cfg)
-    assert m.active == "backup"
+    assert m.active == "backup" and h.effective_default_dev() == "eth1"
     off = _cfg(enabled=False, backup_interface="eth1")
     _tick(h, m, off)
-    assert not any("metric 5" in r for r in h.routes) and m.active == "primary"
+    assert h.rules == [] and h.table == [] and m.active == "primary"
     h.cmds.clear()
-    _tick(h, m, off)                    # clean already: only the read-only route listing
-    assert all(c[:3] != ["ip", "route", "replace"] and c[:3] != ["ip", "route", "del"]
+    _tick(h, m, off)                    # clean already: read-only listings only
+    assert all(c[1:3] not in (["route", "replace"], ["route", "del"],
+                              ["route", "flush"], ["rule", "add"], ["rule", "del"])
                for c in h.cmds)
 
 
@@ -155,7 +210,101 @@ def test_single_uplink_gateway_does_nothing():
     h = Host()
     m = h.mon()
     assert m.check_once(up.normalize({}), "") == []
-    assert h.cmds == [["ip", "-4", "route", "show", "default"]]
+    # read-only listings only, nothing installed or removed
+    assert all(c[:4] in (["ip", "-4", "route", "show"],
+                         ["ip", "-4", "rule", "show"]) for c in h.cmds)
+    assert h.rules == [] and h.table == []
+
+
+def test_pppoe_primary_metric_zero_actually_switches():
+    """Issue #127 item 1: ppp0's default is metric 0, so the old metric-5
+    route never won. Policy routing must move the effective default."""
+    h, cfg = Host(), _cfg()
+    h.routes = ["default dev ppp0",                              # metric 0
+                "default via 192.168.8.1 dev eth1 metric 600"]
+    m = h.mon()
+    _tick(h, m, cfg)
+    assert h.effective_default_dev() == "ppp0"
+    h.up["ppp0"] = False                     # session up, upstream dead
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup" and h.effective_default_dev() == "eth1"
+    h.up["ppp0"] = True
+    for _ in range(7):
+        _tick(h, m, cfg)
+    assert m.active == "primary" and h.effective_default_dev() == "ppp0"
+    assert h.rules == [] and h.table == []
+
+
+def test_early_failback_when_backup_dies():
+    h, cfg = Host(), _cfg()
+    m = h.mon()
+    _tick(h, m, cfg)
+    h.up["eth0"] = False
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup"
+    h.up.update(eth0=True, eth1=False)       # primary back, backup dead
+    ev = _tick(h, m, cfg)                    # no waiting out the 60 s delay
+    assert m.active == "primary" and "Backup line eth1 failed" in ev[0][0]
+    assert h.effective_default_dev() == "eth0" and h.rules == []
+
+
+def test_orphan_state_cleaned_when_backup_cleared_or_changed():
+    h, cfg = Host(), _cfg()
+    m = h.mon()
+    _tick(h, m, cfg)
+    h.up["eth0"] = False
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup"
+    # backup field cleared + disabled: state points at eth1, config doesn't
+    _tick(h, m, up.normalize({"enabled": False, "backup_interface": ""}))
+    assert h.rules == [] and h.table == [] and m.active == "primary"
+    # switch again, then point the config at a different backup NIC
+    h.up["eth0"] = False
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup"
+    h.up.update(eth0=True, eth2=True)
+    h.routes.append("default via 192.168.9.1 dev eth2 metric 700")
+    _tick(h, m, _cfg(backup_interface="eth2"))
+    assert h.rules == [] and h.table == [] and m.active == "primary"
+
+
+def test_boot_with_primary_down_still_arms_failover():
+    h, cfg = Host(), _cfg()
+    h.routes = ["default via 192.168.8.1 dev eth1 metric 600"]   # PPPoE down
+    m = h.mon()
+    for _ in range(3):
+        _tick(h, m, cfg)
+    assert m.active == "backup" and h.effective_default_dev() == "eth1"
+    # primary returns: its route appears, failback after the delay
+    h.routes.insert(0, "default dev ppp0")
+    for _ in range(7):
+        _tick(h, m, cfg)
+    assert m.active == "primary" and h.effective_default_dev() == "ppp0"
+
+
+def test_legacy_metric5_switch_is_adopted_and_migrated():
+    h, cfg = Host(), _cfg()
+    h.routes.append("default via 192.168.8.1 dev eth1 metric 5")  # <=0.6.6
+    m = h.mon()
+    _tick(h, m, cfg)
+    assert m.active == "backup"
+    assert h.effective_default_dev() == "eth1"                    # policy rule
+    assert not any("metric 5" in r for r in h.routes)             # legacy gone
+
+
+def test_lan_interface_rejected_as_either_line():
+    with pytest.raises(ValueError, match="LAN interface"):
+        up.normalize({"enabled": True, "backup_interface": "eth0"}, "eth0")
+    with pytest.raises(ValueError, match="LAN interface"):
+        up.normalize({"enabled": True, "backup_interface": "eth1",
+                      "primary_interface": "eth0"}, "eth0")
+    # disabled config is not invalidated by a stale LAN value
+    assert up.normalize({"enabled": False, "backup_interface": "eth0"},
+                        "eth0")["enabled"] is False
 
 
 def _run(coro):
@@ -166,15 +315,31 @@ def test_api_round_trip(tmp_path):
     database = _db.Database(tmp_path / "up.db")
     service = QuotaService(database, timezone="Africa/Cairo")
     _run(database.connect())
+    lan = {"name": "lan0"}
     app = create_app(database, service, SnapshotHolder(),
-                     uplink_status_getter=lambda cfg: {"enabled": cfg["enabled"], "active": "primary"})
+                     uplink_status_getter=lambda cfg: {"enabled": cfg["enabled"], "active": "primary"},
+                     lan_interface_getter=lambda: lan["name"])
     with TestClient(app) as c:
         assert c.get("/api/network/uplinks").status_code == 401
         c.post("/api/login", json={"password": "admin"})
-        assert c.get("/api/network/uplinks").json()["enabled"] is False
-        r = c.post("/api/network/uplinks", json={"enabled": True, "backup_interface": "eth1"})
+        payload = c.get("/api/network/uplinks").json()
+        assert payload["enabled"] is False
+        nic = payload["interfaces"][0] if payload["interfaces"] else "eth1"
+        if len(payload["interfaces"]) > 1:
+            lan["name"] = payload["interfaces"][1]   # a real NIC = LAN card
+        r = c.post("/api/network/uplinks", json={"enabled": True, "backup_interface": nic})
         assert r.status_code == 200, r.text
         assert r.json()["status"]["active"] == "primary" and r.json()["fail_count"] == 3
         assert c.post("/api/network/uplinks", json={"enabled": True}).status_code == 400
-        assert c.get("/api/network/uplinks").json()["backup_interface"] == "eth1"
+        # LAN interface and nonexistent names are rejected (issue #127)
+        assert c.post("/api/network/uplinks",
+                      json={"enabled": True, "backup_interface": lan["name"]}).status_code == 400
+        assert c.post("/api/network/uplinks",
+                      json={"enabled": True, "backup_interface": nic,
+                            "primary_interface": lan["name"]}).status_code == 400
+        if payload["interfaces"]:
+            assert c.post("/api/network/uplinks",
+                          json={"enabled": True,
+                                "backup_interface": "nosuchnic0"}).status_code == 400
+        assert c.get("/api/network/uplinks").json()["backup_interface"] == nic
     _run(database.close())

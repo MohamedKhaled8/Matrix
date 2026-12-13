@@ -3010,7 +3010,7 @@ class Gateway:
         if self._uplink_task is not None and not self._uplink_task.done():
             return
         cfg = await self.service.get_uplink_config()
-        if cfg["enabled"] or not self._uplink_started:
+        if cfg["enabled"] or not self._uplink_started or self.uplinks.error:
             self._uplink_started = True
             self._uplink_task = asyncio.create_task(self._uplink_loop())
 
@@ -3027,7 +3027,7 @@ class Gateway:
                 events = await asyncio.to_thread(self.uplinks.check_once, cfg, now_iso)
                 for text, level in events:
                     await self.database.add_event(text, level)
-                if not cfg["enabled"]:
+                if not cfg["enabled"] and not self.uplinks.error:
                     return
                 due = time.monotonic() + cfg["interval_s"]
             await asyncio.sleep(5)
@@ -3035,6 +3035,11 @@ class Gateway:
     def _lan_networks(self) -> list[str]:
         from quota.nftables import resolve_local_networks
         return resolve_local_networks(self.cfg.engine, self.cfg.dhcp)
+
+    def _lan_interface(self) -> str:
+        """The client/LAN NIC (never a valid primary/backup uplink)."""
+        return ((getattr(self.cfg.shaping, "interface", "") or "").strip()
+                or (getattr(self.cfg.dhcp, "interface", "") or "").strip())
 
     async def _sync_guest_vlan(self) -> dict[str, object]:
         """Reconcile the guest VLAN with the saved config (also the API's
@@ -3746,6 +3751,7 @@ def main() -> None:
                          dnslog_health_getter=gateway._dnslog_health,
                          wan_renew=gateway._renew_wan_ip,
                          uplink_status_getter=gateway.uplinks.status,
+                         lan_interface_getter=gateway._lan_interface,
                          guest_vlan_sync=gateway._sync_guest_vlan,
                          lan_networks_getter=gateway._lan_networks,
                          lan_binding_repair=lambda: gateway._reconcile_lan_bindings("manual"),
