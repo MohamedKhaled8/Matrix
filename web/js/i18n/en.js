@@ -317,7 +317,7 @@ export default {
   "n.mac.add": "Add MAC",
   "n.up.title": "Backup internet line",
   "n.up.d": "A second line that takes over automatically when the main one stops working.",
-  "n.up.note": "Failover only, not load balancing. When the line switches, connections that are open reset once and reconnect on their own. The backup must already be set up on the box (another network card with an address from its router, or a fixed one). PPPoE as a backup line is not supported yet.",
+  "n.up.note": "Failover only, not load balancing; IPv4 only (devices using IPv6 stay on the main line), and UPnP/port forwards do not follow the backup line. When the line switches, connections that are open reset once and reconnect on their own. The backup must already be set up on the box (another network card with an address from its router, or a fixed one). PPPoE as a backup line is not supported yet.",
   "n.up.enable": "Enable the backup line",
   "n.up.enable.d": "Checks both lines and switches traffic to the backup when the main line fails.",
   "n.up.backup": "Backup interface",

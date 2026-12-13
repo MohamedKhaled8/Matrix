@@ -8,6 +8,10 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **Backup line health check is stricter.** A reply only counts when it is a real DNS answer to the question Netrex asked (matching id, no error). A login page or router answering with an error, or a stray packet, no longer makes a dead line look healthy. The check id is random now.
+- **The backup line card now says plainly that it is IPv4 only and that UPnP/port forwards do not follow the backup line.**
+
 ## [0.6.6] — 2026-12-13
 
 Added:
