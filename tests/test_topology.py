@@ -377,3 +377,76 @@ def test_diagnose_pppoe_flags_repeated_isp_hangups():
     assert (d["stage"], d["code"]) == ("session", "flapping")
     # a healthy line is never called flapping, even with old hangups in the log
     assert diagnose_pppoe(True, "10.1.2.3", True, journal)["code"] == "ok"
+
+
+# -- the router is dialing the same PPPoE account (power-cut incident) --------
+
+from quota.topology import probe_router_internet, read_pppoe_journal  # noqa: E402
+
+
+def test_diagnose_names_a_router_that_dials_the_same_account():
+    journal = "Modem hangup\nConnection terminated.\nModem hangup\n"
+    d = diagnose_pppoe(False, "", False, journal, router_online=True)
+    assert (d["stage"], d["code"]) == ("session", "router-dialing")
+    # a working line is never blamed on the router
+    assert diagnose_pppoe(True, "10.1.2.3", True, journal,
+                          router_online=True)["code"] == "ok"
+    # without the proof the old diagnosis is unchanged
+    assert diagnose_pppoe(False, "", False, journal)["code"] == "flapping"
+
+
+class _Run:
+    def __init__(self, route_ok=True):
+        self.calls = []
+        self.route_ok = route_ok
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        return (0 if self.route_ok else 2), ""
+
+
+def _connector(reachable):
+    class _Conn:
+        def __init__(self, addr, timeout):
+            if addr[0] not in reachable:
+                raise OSError("unreachable")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    return _Conn
+
+
+def test_router_probe_true_when_the_router_carries_internet_and_cleans_up():
+    run = _Run()
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=run,
+                                 connect=_connector({"9.9.9.9"})) is True
+    added = [c for c in run.calls if c[:3] == ["ip", "route", "replace"]]
+    deleted = [c for c in run.calls if c[:3] == ["ip", "route", "del"]]
+    assert added and added[0][3] == "9.9.9.9/32" and "192.168.1.1" in added[0]
+    assert len(deleted) == len(added)          # every throwaway route removed
+
+
+def test_router_probe_false_for_a_bridged_router_and_removes_its_routes():
+    run = _Run()
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=run,
+                                 connect=_connector(set())) is False
+    added = [c for c in run.calls if c[:3] == ["ip", "route", "replace"]]
+    deleted = [c for c in run.calls if c[:3] == ["ip", "route", "del"]]
+    assert len(added) == 2 and len(deleted) == 2
+
+
+def test_router_probe_never_raises_and_rejects_bad_input():
+    assert probe_router_internet("", "eth0") is False
+    assert probe_router_internet("not-an-ip", "eth0") is False
+    assert probe_router_internet("192.168.1.1", "eth0; rm -rf /") is False
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=_Run(False),
+                                 connect=_connector({"9.9.9.9"})) is False
+
+
+def test_pppoe_journal_is_read_for_this_boot_only():
+    seen = []
+    read_pppoe_journal(run_command=lambda argv: (seen.append(argv), (0, "x"))[1])
+    assert "-b" in seen[0]

@@ -61,3 +61,34 @@ def test_unit_description_is_rebranded_but_the_old_one_still_matches(tmp_path):
     assert reconcile_ppp_interface(wan_interface="enp2s0", run=FakeSystemd(),
                                    peer_path=peer, service_path=service)
     assert "dial enp2s0 -> ppp0" in service.read_text()
+
+
+# -- power-cut hardening of the dial unit -------------------------------------
+
+from quota.ppp_binding import ensure_service_hardening, harden_service_text
+
+_OLD_UNIT = ("[Unit]\nDescription=Netrex PPPoE WAN (dial eno1 -> ppp0)\n"
+             "After=network-online.target\n\n[Service]\nType=simple\n"
+             "Restart=always\nExecStart=/usr/sbin/pppd call quota-wan nodetach\n")
+
+
+def test_hardening_adds_both_lines_once():
+    new = harden_service_text(_OLD_UNIT, "eno1")
+    assert "StartLimitIntervalSec=0" in new
+    assert "ExecStartPre=-/bin/sh -c 'ip link set dev eno1 up'" in new
+    assert harden_service_text(new, "eno1") == new          # idempotent
+    assert harden_service_text("garbage", "eno1") == "garbage"
+    assert "ip link set" not in harden_service_text(_OLD_UNIT, "bad;name")
+
+
+def test_hardening_rewrites_the_unit_and_reloads_without_restarting(tmp_path):
+    service = tmp_path / "quota-wan-ppp.service"
+    service.write_text(_OLD_UNIT)
+    runner = FakeSystemd()
+    assert ensure_service_hardening(wan_interface="eno1", run=runner,
+                                    service_path=service) is True
+    assert runner.calls == [["systemctl", "daemon-reload"]]   # session untouched
+    assert ensure_service_hardening(wan_interface="eno1", run=runner,
+                                    service_path=service) is False
+    assert ensure_service_hardening(wan_interface="eno1", run=runner,
+                                    service_path=tmp_path / "missing") is False

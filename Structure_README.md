@@ -1257,6 +1257,25 @@ drops internet briefly) re-dials on its own. Both only run while ppp0 is
 actually **up** (a dead dial has nothing to renew into), and the last-renewed
 timestamp is persisted so a gateway restart never re-renews mid-schedule.
 
+**Power-cut boot and the router dialing the same account.** The ISP allows one
+PPPoE session per username. After a power cut a router can come back in routed
+mode and dial the box's own account, so ppp0 never connects. While ppp0 is down
+`run.py::_maybe_probe_router` (background, every 60 s) calls
+`quota/topology.probe_router_internet`: a throwaway /32 host route through the
+router's old admin address (`dhcp.lan_router_ip`, the alias the box keeps in WAN
+mode), a TCP connect to `9.9.9.9`/`1.0.0.1:443`, route always removed. A bridged
+router cannot pass it (nothing answers there). A pass turns the diagnosis into
+`router-dialing`. `_wan_fallback_tick` then switches to LAN mode through
+`TopologyManager.apply("lan")` ONLY when ppp0 was down 300 s, the probe passed 3
+times in a row and once more right before the switch, and the DB setting
+`wan_auto_fallback` is not `"0"` (default on); the box has a route through the
+router the moment it switches. It runs once per start and writes an Activity
+event. The dial unit also gets `StartLimitIntervalSec=0` and
+`ExecStartPre=-ip link set dev <nic> up` (written by `topology.sh`, and added to
+older units at start by `ppp_binding.ensure_service_hardening` with a
+daemon-reload only, never a restart). Verified with fakes only, not on a real
+PPPoE line.
+
 ### Request body inspection by the WAF
 
 `waf.max_body_bytes` (default 1 MiB) limits the bytes buffered to inspect
