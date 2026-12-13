@@ -26,6 +26,40 @@ if [ -n "${1:-}" ]; then
     echo "$1" > "$APP_DIR/.install-kind" 2>/dev/null || true
 fi
 
+# --- update safety net ---------------------------------------------------------
+# On an UPGRADE (a configured gateway already exists) save the network + config
+# state before anything below changes it, and arm the guard: after the new
+# version is started, scripts/update_guard.sh checks service / dashboard / LAN /
+# internet and rolls back to the saved version if the gateway did not come back.
+# (The application code itself was saved by the package's preinst/%pre, while the
+# old tree was still in place.) Every guard call is best-effort and bounded: the
+# safety net must never be the reason an update fails.
+GUARD="$APP_DIR/scripts/update_guard.sh"
+UPGRADING=0
+if [ -f "$CONF_DIR/config.yaml" ] && [ -x "$APP_DIR/.venv/bin/python" ] && [ -f "$GUARD" ]; then
+    UPGRADING=1
+    timeout 180 bash "$GUARD" snapshot state >/dev/null 2>&1 || true
+    timeout 60 bash "$GUARD" install-unit >/dev/null 2>&1 || true
+fi
+
+# However this script ends (normally, a failing step, the deferred hand-over),
+# an upgrade must not leave the gateway stopped: bring the service back, and
+# start the safety check (detached, it survives this script and the package
+# manager): service + dashboard + LAN (+ internet if it worked before), or roll
+# back. A deferred hand-over (DEFERRED=1) skips the check - the real run starts it.
+DEFERRED=0
+finish_upgrade() {
+    [ "$UPGRADING" = 1 ] || return 0
+    if [ "$DEFERRED" != 1 ]; then
+        systemctl is-active --quiet "$SERVICE" 2>/dev/null \
+            || systemctl is-active --quiet quota-gateway 2>/dev/null \
+            || systemctl start "$SERVICE" 2>/dev/null \
+            || systemctl start quota-gateway 2>/dev/null || true
+        timeout 30 bash "$GUARD" kick >/dev/null 2>&1 || true
+    fi
+}
+trap finish_upgrade EXIT
+
 log "installing Python runtime into $APP_DIR/.venv"
 if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
     python3 -m venv "$APP_DIR/.venv"
@@ -69,8 +103,23 @@ try_pip() {
     return 1
 }
 
+# An update must never take the gateway down because PyPI is unreachable: the
+# packages already in the venv ran the old version and still start the new one
+# (the guard rolls back if they do not).
+venv_usable() {
+    "$APP_DIR/.venv/bin/python" -c "import fastapi, uvicorn, aiosqlite, yaml" >/dev/null 2>&1
+}
+keep_installed_deps() {
+    if [ "$UPGRADING" = 1 ] && venv_usable; then
+        log "WARNING: could not download the Python dependencies - keeping the installed ones"
+        pip_ok=1
+        return 0
+    fi
+    return 1
+}
+
 if [ "$net_ok" = 1 ]; then
-    try_pip || true
+    try_pip || keep_installed_deps || true
 fi
 if [ "$pip_ok" != 1 ]; then
     if [ "$can_defer" = 1 ]; then
@@ -79,6 +128,7 @@ if [ "$pip_ok" != 1 ]; then
         if systemd-run --quiet --collect --unit="$SETUP_UNIT" --on-active=5 \
                 --setenv=QUOTA_DEFERRED=1 \
                 /bin/bash "$APP_DIR/scripts/post_install.sh" "${1:-}" >/dev/null 2>&1; then
+            DEFERRED=1
             log "package manager is sandboxed (no network) - setup will finish automatically"
             log "in the background in about a minute. Follow progress with: journalctl -fu $SETUP_UNIT"
             exit 0
@@ -88,7 +138,7 @@ if [ "$pip_ok" != 1 ]; then
     # pypi.org): when it skipped pip and deferring was impossible, try pip now
     # before telling the admin the setup failed.
     if [ "$net_ok" != 1 ]; then
-        try_pip || true
+        try_pip || keep_installed_deps || true
     fi
 fi
 if [ "$pip_ok" != 1 ]; then

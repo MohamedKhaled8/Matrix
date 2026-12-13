@@ -284,6 +284,8 @@ Everything moves over an encrypted link: people, devices, fixed IPs, this month'
 
 The dashboard checks for updates itself (**System → Updates**) and can install them in one click. Your settings and data are kept.
 
+**Updates are safe.** Before updating, Netrex saves the working version, your settings and the network setup; afterwards it checks the service, the LAN and the internet for up to 5 minutes. If something is not working it goes back to the previous version by itself and tells you why (a banner on the dashboard and the Activity log). The first update that brings this feature only saves the working version. By hand: `sudo bash /var/lib/quota-gateway/rollback/guard.sh status` (or `rollback`).
+
 ```bash
 sudo apt-get update && sudo apt-get install --only-upgrade netrex   # update
 sudo apt remove netrex                                                    # remove, keep data

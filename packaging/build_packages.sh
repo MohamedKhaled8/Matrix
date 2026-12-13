@@ -37,8 +37,8 @@ find "$STAGE/opt/quota-manager" -name __pycache__ -type d -prune -exec rm -rf {}
 sed -e "s/__VERSION__/${VERSION}/g" -e '/^#/d' packaging/DEBIAN/control.template > "$STAGE/DEBIAN/control"
 printf 'netrex (%s) stable; urgency=medium\n\n  * Linux-only metered-internet quota gateway.\n\n -- Netrex Maintainer <noreply@github.com>  Tue, 05 Aug 2026 00:00:00 +0000\n' \
     "${VERSION}" > "$STAGE/DEBIAN/changelog"
-cp packaging/DEBIAN/postinst packaging/DEBIAN/prerm "$STAGE/DEBIAN/"
-chmod 755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/prerm"
+cp packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm "$STAGE/DEBIAN/"
+chmod 755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/prerm" "$STAGE/DEBIAN/preinst"
 dpkg-deb --build --root-owner-group "$STAGE" "dist/netrex_${VERSION}_all.deb"
 # the DEBIAN dir must not leak into the other formats' payload
 mv "$STAGE/DEBIAN" "$W/DEBIAN.keep"

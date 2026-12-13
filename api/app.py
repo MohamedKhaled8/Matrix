@@ -4500,6 +4500,11 @@ def create_app(
         """Force a GitHub release check now (no 24 h wait)."""
         return await _updater_or_404().check_now()
 
+    @app.post("/api/updates/ack", dependencies=[Depends(_require_auth)])
+    async def ack_update_result() -> dict[str, Any]:
+        """Dismiss the "update was rolled back / verified" notice."""
+        return await _updater_or_404().ack_result()
+
     @app.post("/api/updates/install", dependencies=[Depends(_require_auth)])
     async def install_updates() -> dict[str, Any]:
         """Download + install the latest .deb right away."""

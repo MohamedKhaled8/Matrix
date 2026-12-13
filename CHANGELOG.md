@@ -8,6 +8,14 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **Updates can no longer leave the gateway offline: automatic rollback.** Before every update (from the dashboard or from `apt`/`dnf`/`pacman`) Netrex saves a copy of the working version, your settings, the database and the network setup (LAN card, PPPoE, DHCP/DNS). After the update it checks the service, the dashboard, the LAN and, if the internet worked before, the internet for up to 5 minutes. If anything is not working it puts the saved version and settings back by itself, starts it again and shows you the reason on the dashboard and in the Activity log. The check runs outside the application, so it still works if the new version cannot start, and it also finishes after a power cut in the middle of an update. A version that was rolled back is not installed automatically again. This protects every update **after** the one that brings it; the update that installs it only saves the working version.
+- **A clear message before and after an update.** **System → Updates** now explains what will happen (a copy is saved, a short pause, the check and the automatic rollback) before you confirm, and shows the verified or rolled-back result afterwards. A rollback also shows a banner on every page until you dismiss it.
+
+Changed:
+- **Updates keep the gateway running while they download and install.** The old version used to be stopped as soon as the update started, so every device had no DHCP/DNS during the whole download and package install, and for good if that step failed. It now stops only for the short moment the new version is configured. If the Python packages cannot be downloaded during an update, the installed ones are kept instead of leaving Netrex stopped.
+- **An update no longer re-applies network settings that did not change.** The LAN card's NetworkManager profile (IPv4 and IPv6) is only re-activated, and dnsmasq only restarted, when its settings really changed, so a normal update causes no link blip.
+
 ## [0.6.6] — 2026-12-13
 
 Fixed:

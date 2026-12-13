@@ -46,6 +46,28 @@ cp -a __PAYLOAD__/opt/quota-manager %{buildroot}/opt/quota-manager
 %ghost %attr(644,root,root) /opt/quota-manager/.install-kind
 %ghost %attr(755,root,root) /opt/quota-manager/.venv
 
+# Upgrade ($1 >= 2): the OLD application is still on disk here. Save it so the
+# update guard can put it back if the new version does not bring the gateway up.
+%pre
+if [ "${1:-0}" -ge 2 ] && [ -d /opt/quota-manager/quota ]; then
+    G=/opt/quota-manager/scripts/update_guard.sh
+    if [ -f "$G" ]; then
+        timeout 180 bash "$G" snapshot code >/dev/null 2>&1 || true
+    else
+        P=/var/lib/quota-gateway/rollback/pending
+        rm -rf "$P" 2>/dev/null
+        mkdir -p "$P" 2>/dev/null && chmod 700 /var/lib/quota-gateway/rollback "$P" 2>/dev/null
+        if tar -czf "$P/app.tar.gz" -C /opt/quota-manager \
+                --exclude=./.venv --exclude=./data --exclude=./logs . 2>/dev/null; then
+            V="$(sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' /opt/quota-manager/quota/version.py 2>/dev/null | head -1)"
+            printf 'txn=%s\ncode=ok\nfrom_version=%s\n' "$(date +%s)" "$V" > "$P/meta.env"
+        else
+            rm -rf "$P"
+        fi
+    fi
+fi
+exit 0
+
 %post
 bash /opt/quota-manager/scripts/post_install.sh rpm || true
 

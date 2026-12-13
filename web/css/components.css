@@ -432,3 +432,5 @@ details.field summary{cursor:pointer;font-weight:600;font-size:13px;margin-botto
 .est-note{margin:.5rem 0 0;font-size:.8rem;color:var(--muted,#8a94a6);line-height:1.5}
 
 .spin{display:inline-block;flex:none;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent,currentColor);border-radius:50%;animation:wanspin .8s linear infinite}@keyframes wanspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
+
+.upd-pre{margin:6px 0 0;padding-inline-start:20px;display:grid;gap:8px;font-size:13px;line-height:1.55}

@@ -4,6 +4,7 @@ import { api } from "../core/api.js";
 import { sw, chip } from "../components/ui.js";
 import { openDialog } from "../components/dialog.js";
 import { toast } from "../components/toast.js";
+import { updateResult, preUpdateBody } from "../components/updateNotice.js";
 import { passkeyBlocker, createPasskey, deviceLabel, setLocalPasskey, isCancel } from "../core/passkey.js";
 
 // Release notes are Markdown; render the few constructs they use as DOM nodes (never innerHTML).
@@ -146,10 +147,15 @@ export function updatesTab(ctx) {
   if (!u) return h("div", { class: "skeleton", style: { height: "220px" } });
   if (u.missing) return h("div", { class: "empty" }, h("b", {}, t("upd.unavail")));
   const off = !u.enabled;
-  const run = (key, fn, ok) => async () => { if (upd.busy) return; upd.busy = key; ctx.touch(); try { const r = await fn(); if (r && typeof r === "object" && "current_version" in r) { upd.u = r; upd.at = Date.now(); } if (r && typeof r === "object" && r.ok === false) throw new Error(r.reason || "install failed"); if (ok) toast(ok); } catch (e) { fail(e); } finally { upd.busy = ""; await loadUpd(ctx, true); } };
+  const run = (key, fn, ok) => async () => { if (upd.busy) return; upd.busy = key; ctx.touch(); try { const r = await fn(); if (r && typeof r === "object" && "current_version" in r) { upd.u = r; upd.at = Date.now(); } if (r && typeof r === "object" && r.ok === false) { const k = "upd.err." + r.reason; throw new Error(t(k) !== k ? t(k) : (r.reason || "install failed")); }; if (ok) toast(ok); } catch (e) { fail(e); } finally { upd.busy = ""; await loadUpd(ctx, true); } };
   const status = off ? t("upd.st.off") : u.checking ? t("upd.st.checking") : u.error ? (/timeout|timed ?out/i.test(u.error) ? t("upd.st.timeout") : t("upd.st.error")) : u.available ? t("upd.st.available") : u.latest_version ? t("upd.st.latest") : "—";
   const details = () => openDialog({ title: t("upd.details"), sub: `v${u.current_version} → v${u.latest_version}`, submitLabel: t("common.close"), infoOnly: true,
     content: (u.changelog || []).length ? (u.changelog || []).map((c) => h("div", { class: "field" }, h("b", {}, c.title), h("div", { class: "cl-body" }, ...mdLite(c.body)))) : [h("div", { class: "empty" }, t("upd.nolog"))], onSubmit: async () => true });
+  const confirmInstall = () => openDialog({ title: `${t("upd.install")} v${u.latest_version}`, sub: t("upd.pre.title"), submitLabel: `${t("upd.install")} v${u.latest_version}`,
+    content: preUpdateBody(u), onSubmit: async () => { run("install", () => api.post("/api/updates/install"), t("upd.installing"))(); return true; } });
+  const res = updateResult(u);
+  const resBox = res ? h("div", { class: "banner " + res.kind, role: "status" }, h("b", {}, t("upd.res.title") + " "), res.text, res.extra ? h("div", {}, res.extra) : null,
+    !res.acked && res.kind !== "info" ? h("div", { class: "fa", style: { "margin-top": "8px" } }, h("button", { type: "button", class: "btn sm", onclick: run("ack", () => api.post("/api/updates/ack")) }, t("upd.res.dismiss"))) : null) : null;
   const row = (title, sub, on, fn) => h("div", { class: "row-sw", style: { padding: "12px 0" } }, h("div", {}, h("b", {}, title), h("span", {}, sub)), sw(on, title, fn));
   return h("div", { class: "grid" },
     h("section", { class: "card c12" },
@@ -158,10 +164,11 @@ export function updatesTab(ctx) {
         h("div", {}, h("span", { class: "k" }, t("upd.current")), h("span", { class: "v mono" }, u.current_version ? "v" + u.current_version : "—")),
         h("div", {}, h("span", { class: "k" }, t("upd.latest")), h("span", { class: "v mono" }, off ? "—" : u.latest_version ? "v" + u.latest_version : u.checking ? t("upd.st.checking") : "—")),
         h("div", {}, h("span", { class: "k" }, t("upd.checked")), h("span", { class: "v" }, off || !u.checked_at ? (off ? "—" : t("upd.never")) : new Date(u.checked_at).toLocaleString()))),
+      resBox,
       u.error && !off ? h("p", { class: "sub", style: { color: "var(--warn)", "margin-top": "10px" } }, /403|forbidden/i.test(u.error) ? t("upd.err.403") : /timeout|timed ?out|urlopen|resolution|unreachable|refused/i.test(u.error) ? t("upd.err.net") : u.error) : null,
       h("div", { class: "fa", style: { "margin-top": "14px" } },
         h("button", { type: "button", class: "btn ghost", disabled: off || u.checking || !!upd.busy, onclick: run("check", () => api.post("/api/updates/check")) }, upd.busy === "check" ? t("upd.checking") : t("upd.check")),
-        u.available && !off ? h("button", { type: "button", class: "btn primary", disabled: !!upd.busy || u.installing, onclick: run("install", () => api.post("/api/updates/install"), t("upd.installing")) }, u.installing || upd.busy === "install" ? t("upd.installing") : `${t("upd.install")} v${u.latest_version}`) : null,
+        u.available && !off ? h("button", { type: "button", class: "btn primary", disabled: !!upd.busy || u.installing, onclick: confirmInstall }, u.installing || upd.busy === "install" ? t("upd.installing") : `${t("upd.install")} v${u.latest_version}`) : null,
         u.available && !off && (u.changelog || []).length ? h("button", { type: "button", class: "btn ghost", onclick: details }, t("upd.details")) : null)),
     h("section", { class: "card c12" },
       h("header", { class: "card-h" }, h("h3", {}, t("upd.prefs"))),
