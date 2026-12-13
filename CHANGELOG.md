@@ -10,6 +10,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [0.6.6] — 2026-12-13
 
+Added:
+- **VPN state tags on every person and device.** While VPN sharing is on, **People & devices** shows a tag next to each person and device: *Through VPN*, *VPN-exempt* (skips the VPN), *VPN down, direct* (sharing is on but the tunnel is not up, so traffic goes out directly) or *Not through VPN* (outside the shared network, such as the guest VLAN). A person whose devices differ shows *Partly through VPN*. With VPN sharing switched off, no VPN tags are shown at all.
+
 Fixed:
 - **A failed update is no longer hidden.** If installing an update failed, the dashboard still said "Installing — the box will restart" and then nothing happened. It now shows the real error from the package manager.
 - **Updating from the dashboard no longer fails halfway.** The downloaded package was deleted while the installer was still reading it (the update stops Netrex itself, which made the dashboard give up early), so the update broke with "failed to read archive" and the version stayed the same. The package now stays until the install is done, and an interrupted install says so instead of showing an empty error.

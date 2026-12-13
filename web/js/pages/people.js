@@ -8,6 +8,17 @@ import { toast } from "../components/toast.js";
 import { openAddUser, openAddDevice } from "../components/peopleDialogs.js";
 import { api } from "../core/api.js";
 
+// VPN share state tags: none at all while the share is off (device.vpn_route === "").
+// Tone: through = ok, exempt = accent (the old "skips VPN" tag), down/outside = warn.
+const VPN_TONE = { through: "ok", exempt: "accent", down: "warn", outside: "warn" };
+const vpnChip = (state) => (state && VPN_TONE[state] ? chip(VPN_TONE[state], t("pp.vpn." + state)) : null);
+// A person: the single state when all their (non-gateway) devices agree, else a "mixed" tag.
+function userVpnChip(devs) {
+  const states = [...new Set(devs.filter((x) => !x.gateway).map((x) => x.vpn_route).filter(Boolean))];
+  if (!states.length) return null;
+  return states.length === 1 ? vpnChip(states[0]) : chip("accent", t("pp.vpn.mixed"));
+}
+
 let query = "", filter = "all", timer = null;
 const openIds = new Set();
 const mine = () => location.hash === "#/people";
@@ -46,10 +57,10 @@ export default function people(ctx) {
     const isPartialCut = blockedDevs.length > 0 && devs.length > 1;
     const isDis = u.quota_mode === "disabled";
     // Tags: the person's own flag, or (when only some devices carry it) that a device inside has it.
-    const unlDevs = devs.filter((x) => x.bypass), vpnDevs = devs.filter((x) => x.vpn_bypass);
+    const unlDevs = devs.filter((x) => x.bypass);
     const tags = [
       u.exempt_quota ? chip("ok", t("pp.tag.unl")) : unlDevs.length ? chip("ok", t("pp.tag.unl_dev")) : null,
-      u.vpn_bypass ? chip("accent", t("pp.tag.vpn")) : vpnDevs.length ? chip("accent", t("pp.tag.vpn_dev")) : null,
+      userVpnChip(devs),
     ];
     return h("div", {},
       h("div", { class: "urow" + (u.blocked ? " is-off" : isPartialCut ? " has-blocked-dev" : "") },
@@ -69,7 +80,7 @@ export default function people(ctx) {
         const dCls = "drow" + (dIsUnassigned ? " is-unassigned" : dIsOff ? " is-off" : "");
         return h("div", { class: dCls },
           h("button", { type: "button", class: "d-main", onclick: () => openDev(u, x) }, h("span", { class: "d-ic" }, icon(devIcon(x), 16)),
-            h("span", {}, h("span", { class: "d-name" }, x.name || x.mac, x.bypass || u.exempt_quota ? chip("ok", t("pp.tag.unl")) : null, x.vpn_bypass_effective ?? x.vpn_bypass ? chip("accent", t("pp.tag.vpn")) : null, x.vlan ? chip("", `VLAN ${x.vlan}`) : null), h("span", { class: "d-meta" }, h("span", { class: "mono" }, iso(x.mac)), x.ip ? h("span", { class: "mono" }, iso(x.ip)) : null))),
+            h("span", {}, h("span", { class: "d-name" }, x.name || x.mac, x.bypass || u.exempt_quota ? chip("ok", t("pp.tag.unl")) : null, vpnChip(x.vpn_route), x.vlan ? chip("", `VLAN ${x.vlan}`) : null), h("span", { class: "d-meta" }, h("span", { class: "mono" }, iso(x.mac)), x.ip ? h("span", { class: "mono" }, iso(x.ip)) : null))),
           h("div", { class: "d-use" }, h("div", { class: "c-num" }, h("b", {}, `${num(x.device_used_gb)} ${t("common.gb")}`), h("span", {}, u.allowance_gb > 0 ? `${num((x.device_used_gb / u.allowance_gb) * 100, 0)}%` : "")),
             bar(u.allowance_gb > 0 ? (x.device_used_gb / u.allowance_gb) * 100 : 0), netLine(x.device_used_gb, x.lan_used_gb)),
           h("div", { class: "d-live" }, x.connected ? [h("span", {}, "↓ ", h("b", {}, fmtBps(lv?.down_bps || 0))), h("span", {}, "↑ ", h("b", {}, fmtBps(lv?.up_bps || 0)))] : h("span", {}, t("pp.st.offline"))),
