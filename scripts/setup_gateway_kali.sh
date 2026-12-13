@@ -1118,6 +1118,16 @@ if [ -f /etc/systemd/system/quota-gateway.service ] && [ ! -L /etc/systemd/syste
     rm -f /etc/systemd/system/quota-gateway.service
     log "   old quota-gateway.service replaced by netrex.service (quota-gateway stays as an alias)"
 fi
+# On a pre-rename install netrex.service is itself a SYMLINK to
+# quota-gateway.service (the old unit's Alias). Writing through it would
+# recreate quota-gateway.service as the real file (with a self-alias) and
+# leave netrex as the link — the inverse of the intended layout, and
+# `systemctl enable netrex` on a symlinked unit is refused by some systemd
+# versions, so the gateway might not autostart after a reboot. Drop the
+# link so the heredoc below creates a real netrex.service file.
+if [ -L /etc/systemd/system/netrex.service ]; then
+    rm -f /etc/systemd/system/netrex.service
+fi
 cat > /etc/systemd/system/netrex.service <<EOF
 [Unit]
 Description=Netrex gateway (accounting + quota enforcement)

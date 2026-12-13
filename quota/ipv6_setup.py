@@ -316,16 +316,19 @@ def ensure_box_ignores_ula_dns(*, prefix: str, iface: str, run: RunCommand | Non
                                         iface=iface)
         if not uses_ula and not no_dns:
             return False
-        code, out = run(["nmcli", "-t", "-f", "NAME,DEVICE", "con", "show", "--active"])
+        code, out = run(["nmcli", "-t", "--escape", "no", "-f", "NAME,DEVICE",
+                         "con", "show", "--active"])
         if code != 0:
             log.warning("ipv6 setup: the box's own DNS points at the ULA but nmcli is "
                         "unavailable — remove the fd00: nameserver manually")
             return False
         profile = ""
         for line in (out or "").splitlines():
+            # --escape no: NAME comes back literal (it may contain ':' or
+            # '\\'), DEVICE is the last field — split it off from the right.
             name, _, dev = line.rpartition(":")
             if dev == iface and name:
-                profile = name.replace("\\:", ":")
+                profile = name
                 break
         if not profile:
             return False
