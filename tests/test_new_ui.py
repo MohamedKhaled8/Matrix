@@ -504,7 +504,7 @@ def test_wan_apply_failure_stays_visible():
     src = Path(__file__).resolve().parents[1].joinpath(
         "web/js/pages/internetWan.js").read_text(encoding="utf-8")
     assert "s.applyError = e.message" in src
-    assert 't("wan.apply.failed")' in src
+    assert 't("ln.s.applyfail")' in src
     assert "nothingToApply" in src
 
 
@@ -574,8 +574,8 @@ def test_wan_test_message_is_clean_and_translated():
 
 def test_wan_buttons_locked_while_working():
     src = _wan_js()
-    assert "disabled: working || nothingToApply" in src
-    assert "s.testing ? h(" in src and "spin()" in src
+    assert "disabled: working || nothingToApply" in src  # Apply is disabled, with a reason line, when nothing changed
+    assert "testing, msg" in src and "busy: true" in src and "spin()" in src
 
 
 def test_wan_switch_is_the_only_mode_control():
@@ -592,3 +592,61 @@ def test_wan_switch_is_the_only_mode_control():
         i18n = Path(__file__).resolve().parents[1].joinpath(
             f"web/js/i18n/{lang}.js").read_text(encoding="utf-8")
         assert '"wan.revert"' not in i18n
+
+
+def test_wan_one_status_one_action():
+    """The line card shows ONE status message (no stacked warning boxes), at most one
+    primary action, a disabled Apply when nothing changed, and WAN-only tools that
+    close with a reason when the box is not in WAN mode."""
+    import re
+    from pathlib import Path
+    src = _wan_js()
+    root = Path(__file__).resolve().parents[1]
+    assert src.count("statusBox(") == 2  # definition + the single call
+    assert 'class: "banner warn"' not in src  # warnings live inside the one status box
+    assert "autoRan" not in src and "wan.t.auto" not in src  # no hidden auto-test dialing
+    assert "disabled: !renewOk" in src and "!autoDirty" in src  # Save/renew disabled when unchanged / not in WAN
+    assert 't("ln.info.lanmode")' in src and 't("ln.info.wanonly")' in src
+    page = root.joinpath("web/js/pages/internet.js").read_text(encoding="utf-8")
+    assert "/api/wan/renew" not in page and "i.auto" not in page  # renew/auto-renew live in the line card only
+    for lang in ("en", "ar"):
+        text = root.joinpath(f"web/js/i18n/{lang}.js").read_text(encoding="utf-8")
+        used = set(re.findall(r't\("(ln\.[a-z.]+)"\)', src))
+        for key in used:
+            assert re.search(rf'"{re.escape(key)}":', text), (lang, key)
+        for gone in ("wan.b.up", "wan.b.down", "wan.b.pending", "wan.apply.failed", "i.renew.na", "i.auto.na"):
+            assert f'"{gone}"' not in text
+        assert "Revert to LAN" not in text
+
+
+def test_wan_status_message_priorities():
+    """lineStatus: one message, one reason, one 'what to do'. Run the pure function in node."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not installed")
+    src = _wan_js()
+    fn = re.search(r"const STEPS = .*?\n(?=let progToken)", src, re.S).group(0) + \
+        re.search(r"export function lineStatus.*?\n}\n", src, re.S).group(0).replace("export ", "")
+    base = {"p": None, "applying": False, "testing": False, "msg": None, "applyError": "", "dirty": False,
+            "restarting": False, "diag": None, "bindingBad": False, "bindingText": "", "desired": True,
+            "live": True, "linkUp": True, "internet": True}
+    cases = [
+        ({}, "ok", "ln.s.online.wan"),
+        ({"linkUp": False, "internet": False, "diag": {"code": "router-dialing", "stage": "session"}}, "warn", "ln.s.down.wan"),
+        ({"desired": False, "live": False, "internet": False}, "warn", "ln.s.off.lan"),
+        ({"desired": False, "live": False}, "ok", "ln.s.online.lan"),
+        ({"dirty": True}, "info", "ln.s.dirty"),
+        ({"applyError": "boom", "dirty": True}, "warn", "ln.s.applyfail"),
+        ({"bindingBad": True, "desired": False, "live": False}, "warn", "ln.s.binding"),
+        ({"restarting": True}, "info", "ln.s.restart"),
+    ]
+    script = "const t=(k)=>k;\n" + fn + "\n" + "\n".join(
+        f"{{const r=lineStatus({json.dumps({**base, **c})});console.log(r.tone+' '+r.head+' '+!!r.todo);}}"
+        for c, _, _ in cases)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip().splitlines()
+    assert [o.split()[:2] for o in out] == [[tone, head] for _, tone, head in cases]
+    assert out[1].endswith("true")  # a down line always says what to do

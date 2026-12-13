@@ -10,6 +10,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [0.6.6] — 2026-12-13
 
+Changed:
+- **The Internet page now tells one clear story.** The three separate cards for the line (status, "Renew now", "Automatic renewal") and the long "Line mode" card are merged into ONE "Internet line" card. At the top a single message says whether the internet is up, the one reason if it is not, and one "what to do" line, instead of several stacked warning boxes. The WAN mode switch is the only mode control; "Apply" stays greyed out with a short note when nothing changed; PPPoE fields, "Renew now" and automatic renewal close, with a note saying why, whenever WAN mode is off or the line is not connected. The PPPoE test no longer runs by itself in the background; the diagnosis already shows the reason. Technical details and the router guide are tucked into one "Details and help" section. Arabic and English match.
+
 Fixed:
 - **A failed update is no longer hidden.** If installing an update failed, the dashboard still said "Installing — the box will restart" and then nothing happened. It now shows the real error from the package manager.
 - **Updating from the dashboard no longer fails halfway.** The downloaded package was deleted while the installer was still reading it (the update stops Netrex itself, which made the dashboard give up early), so the update broke with "failed to read archive" and the version stayed the same. The package now stays until the install is done, and an interrupted install says so instead of showing an empty error.

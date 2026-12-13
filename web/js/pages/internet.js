@@ -1,12 +1,12 @@
-import { h, icon } from "../core/dom.js";
+import { h } from "../core/dom.js";
 import { t, num, iso } from "../core/i18n.js";
 import { api } from "../core/api.js";
-import { sw, chip } from "../components/ui.js";
+import { chip } from "../components/ui.js";
 import { toast } from "../components/toast.js";
 import wanCard from "./internetWan.js";
 
 const x = { v6: null, ts: null, loading: false, at: 0, failAt: 0 };
-let draft = null, armedRenew = false, armedOut = false, busy = false;
+let armedOut = false, busy = false;
 
 const tsTtl = () => (x.ts && ["installing", "needs_login", "starting"].includes(x.ts.state) ? 3000 : 30000);
 
@@ -81,20 +81,10 @@ export default function internet(ctx) {
   const d = ctx.dashboard;
   if (!d) return h("div", { class: "page" }, h("div", { class: "skeleton", style: { height: "260px" } }));
   if (Date.now() - x.failAt > 10000 && (!x.v6 || Date.now() - x.at > tsTtl())) load(ctx);
-  const w = d.wan || {}, isWan = w.topology === "wan", up = d.internet;
   const run = (fn, ok) => async () => {
     if (busy) return; busy = true;
     try { await fn(); if (ok) toast(ok); await ctx.refresh(); await load(ctx, true); } catch (e) { toast(`${t("dr.failed")}: ${e.message}`, "bad"); } finally { busy = false; ctx.touch(); }
   };
-  const canRenew = isWan && w.ppp0 === "up";
-  const renew = async (ev) => {
-    if (!armedRenew) { armedRenew = true; ev.currentTarget.classList.add("armed"); ev.currentTarget.textContent = t("dr.confirm"); setTimeout(() => { armedRenew = false; }, 4000); return; }
-    armedRenew = false; await run(() => api.post("/api/wan/renew"), t("i.renewed"))();
-  };
-  if (!draft) draft = { enabled: !!w.renew_enabled, minutes: w.renew_minutes || 15 };
-  const minutes = h("input", { class: "input", type: "number", min: "5", step: "1", value: String(draft.minutes), oninput: (e) => { draft.minutes = parseInt(e.target.value || "15", 10); } });
-  const saveAuto = run(async () => { await api.post("/api/wan/renew-config", { enabled: draft.enabled, minutes: Math.max(5, draft.minutes || 15) }); draft = null; }, t("q.saved"));
-
   const v6 = x.v6;
   // P0-4 (b): the VPN share is IPv4-only — the v6 card says so while the
   // share switch is on. The dashboard snapshot carries the switch state
@@ -102,21 +92,9 @@ export default function internet(ctx) {
   const shareOn = !!(d.vpn_share && d.vpn_share.enabled);
   const probe = run(async () => { await api.post("/api/network/ipv6/probe"); }, t("i.v6.probed"));
   const ts = x.ts;
-  const field = (label, input, hint) => h("div", { class: "field" }, h("label", {}, label), input, hint ? h("span", { class: "sub" }, hint) : null);
 
   return h("div", { class: "page" }, h("div", { class: "grid" },
-    h("section", { class: "card c7" },
-      h("header", { class: "card-h" }, h("div", { class: "h-with" }, h("h3", {}, t("i.status")), up === false ? chip("danger", t("i.offline")) : up ? chip("ok", t("i.online")) : chip("", t("i.checking"))), chip("accent", isWan ? "WAN" : "LAN")),
-      kv([[t("i.mode"), isWan ? t("i.mode.wan") : t("i.mode.lan")], isWan ? [t("i.ppp"), w.ppp0 || "–", true] : null, isWan ? [t("i.pubip"), w.ppp_ip ? iso(w.ppp_ip) : "–", true] : null,
-        isWan ? [t("i.peer"), w.ppp_peer ? iso(w.ppp_peer) : "–", true] : null, isWan ? [t("i.last"), w.renew_last ? iso(w.renew_last) : t("i.never")] : null]),
-      h("div", { class: "setting" }, h("div", {}, h("div", { class: "t" }, t("i.renew")), h("div", { class: "d" }, canRenew ? t("i.renew.d") : t("i.renew.na"))),
-        h("button", { type: "button", class: "btn danger sm", disabled: !canRenew, onclick: renew }, icon("bolt", 15), t("i.renew.btn")))),
-    h("section", { class: "card c5" },
-      h("header", { class: "card-h" }, h("h3", {}, t("i.auto"))),
-      isWan ? h("div", {}, h("div", { class: "row-sw", style: { "margin-bottom": "14px" } }, h("div", {}, h("b", {}, t("i.auto.on"))),
-        sw(draft.enabled, t("i.auto.on"), () => { draft.enabled = !draft.enabled; ctx.touch(); })),
-        field(t("i.auto.min"), minutes), h("div", { class: "fa", style: { "margin-top": "16px" } }, h("button", { type: "button", class: "btn primary sm", onclick: saveAuto }, t("i.save"))))
-        : h("p", { class: "sub" }, t("i.auto.na"))),
+    wanCard(ctx),
     h("section", { class: "card c6" },
       h("header", { class: "card-h" }, h("h3", {}, t("i.v6")), v6 ? h("div", { style: { display: "flex", gap: "8px", "flex-wrap": "wrap" } }, chip(v6.wan_ipv6_active ? "ok" : "", v6.wan_ipv6_active ? t("i.v6.active") : t("i.v6.inactive")), shareOn ? chip("warn", t("i.v6.notunneled")) : null) : null),
       v6 ? [kv([[t("i.v6.prefix"), v6.lan_prefix || "–", true], [t("i.v6.gw"), v6.lan_gateway || "–", true], [t("i.v6.mode"), v6.lan_mode || "–"], [t("i.v6.addr"), v6.wan_ipv6_address ? iso(v6.wan_ipv6_address) : "–", true],
@@ -124,6 +102,5 @@ export default function internet(ctx) {
         v6.last_probe_details ? h("p", { class: "sub", style: { "margin-top": "10px" } }, v6.last_probe_details) : null,
         h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn ghost sm", onclick: probe }, t("i.v6.probe")))]
         : h("div", { class: "skeleton", style: { height: "140px" } })),
-    tailscaleCard(ts, run, ctx),
-    wanCard(ctx)));
+    tailscaleCard(ts, run, ctx)));
 }
