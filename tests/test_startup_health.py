@@ -519,3 +519,39 @@ def test_nm_list_unescapes_terse_ipv6():
     assert _nm_list("192.168.2.1/24,192.168.1.110/24") == [
         "192.168.2.1/24", "192.168.1.110/24"]
     assert _nm_list("--") == []
+
+
+def test_nm_unchanged_profile_is_not_reapplied():
+    """0.6.5 regression: with the IPv6 unescape fixed, every start and every
+    60 s LAN reconcile ran `nmcli connection modify` + `nmcli device reapply`
+    on the LAN card even when nothing changed. In single-NIC WAN mode that is
+    the PPPoE card. An already-correct, active profile must not be touched."""
+    from quota.startup_health import _persist_nm_addresses
+    calls = []
+
+    def nm(argv):
+        calls.append(argv)
+        if argv == ["nmcli", "-g", "RUNNING", "general"]:
+            return 0, "running\n"
+        if argv == ["nmcli", "-g", "GENERAL.CON-UUID", "device", "show", "ens33"]:
+            return 0, "u1\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.addresses"]:
+            return 0, "192.168.2.1/24, 192.168.1.110/24\n"
+        if argv[:3] == ["nmcli", "-g", "ipv6.addresses"]:
+            return 0, "fd00\\:da7a\\:2\\:\\:1/64\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.method,ipv4.gateway,ipv6.method"]:
+            return 0, "manual\n\nauto\n"
+        return 0, ""
+
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "")
+    assert not any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)
+    assert not any("reapply" in c or c[:3] == ["nmcli", "connection", "up"]
+                   for c in calls)
+
+    # A real change (missing client address) is still written and reapplied.
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.3.1/24"],
+                                 ["fd00:da7a:2::1/64"], "")
+    assert any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)
+    assert ["nmcli", "device", "reapply", "ens33"] in calls

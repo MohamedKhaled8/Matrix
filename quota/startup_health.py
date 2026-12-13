@@ -377,6 +377,26 @@ def _persist_nm_addresses(run: RunCommand, iface: str,
         return False
     desired_v4 = list(dict.fromkeys(_nm_list(current_v4) + addresses))
     desired_v6 = list(dict.fromkeys(_nm_list(current_v6) + ipv6_addresses))
+    # Nothing to change -> touch nothing. This runs at start AND on every 60 s
+    # LAN reconcile, and in single-NIC WAN mode the LAN card is also the PPPoE
+    # card. An unconditional modify + `nmcli device reapply` (or `connection
+    # up` when NM had not activated the profile yet, e.g. while the link is
+    # still settling after a power cut) re-applied the PPPoE NIC every minute.
+    # Before 0.6.5 the modify failed on escaped IPv6 values and returned early,
+    # so this only started running for real with that fix.
+    code_s, settings = run(["nmcli", "-g", "ipv4.method,ipv4.gateway,ipv6.method",
+                            "connection", "show", "uuid", connection_uuid])
+    fields = [f.strip() for f in (settings or "").splitlines()] if code_s == 0 else []
+    fields += [""] * (3 - len(fields))
+    method4, gateway4, method6 = fields[0], fields[1], fields[2]
+    code_a, active_now = run(["nmcli", "-g", "GENERAL.CON-UUID", "device",
+                              "show", iface])
+    if (code_a == 0 and active_now.strip() == connection_uuid
+            and desired_v4 == _nm_list(current_v4)
+            and desired_v6 == _nm_list(current_v6)
+            and method4 == "manual" and method6 == "auto"
+            and (not uplink_gateway or gateway4 == uplink_gateway)):
+        return True
     command = ["nmcli", "connection", "modify", "uuid", connection_uuid,
                "ipv4.method", "manual", "ipv4.addresses", ",".join(desired_v4),
                "ipv6.method", "auto"]
