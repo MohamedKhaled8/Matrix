@@ -8,6 +8,11 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Fixed:
+- **Upgrading an older install no longer risks Netrex not starting after a reboot.** On boxes installed before the rename, re-running the setup could leave the background service registered under the old name in a way some systems refuse to enable, so the gateway might not come back by itself after a restart. Setup now always registers it cleanly as `netrex`, with `quota-gateway` still working as a shortcut.
+- **Renewing the public IP no longer gives up if stopping the dial reports an error.** It now clears the error and still re-dials, instead of possibly leaving the box with no connection at all.
+- **A network profile whose name contains a colon no longer breaks the IPv6 DNS fix** on NetworkManager boxes — the profile is now found by its real name.
+
 ## [0.6.6] — 2026-12-13
 
 Fixed:

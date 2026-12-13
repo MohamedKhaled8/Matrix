@@ -466,6 +466,10 @@ def test_installer_file_lists_ship_release_keyring():
         assert "release-keyring.gpg" in items, (
             f"{relpath}: release-keyring.gpg must be in the `for item` list "
             "(next to quota-manager.gpg) or the install silently skips it")
+    # Issue #128: the tarball installer also ships the renamed public key.
+    text = _read(REPO / "packaging/generic/install.sh")
+    items = re.search(r"^\s*for item in ([^;]+); do", text, re.M).group(1).split()
+    assert "netrex.gpg" in items and "quota-manager.gpg" in items
 
 
 def test_openwrt_installer_supports_apk_and_opkg():
