@@ -175,6 +175,20 @@ log()  { echo -e "\e[1;36m[gateway]\e[0m $*"; }
 warn() { echo -e "\e[1;33m[gateway]\e[0m $*"; }
 die()  { echo -e "\e[1;31m[gateway] $*\e[0m" >&2; exit 1; }
 wan_mode() { [ "$QUOTA_TOPOLOGY" = "wan" ]; }
+# External DNS mode (issue #125): while the app-owned fragment exists, clients
+# get DNS from the external resolver it names and the built-in listener is
+# off — so this script must neither advertise the gateway as DNS nor write
+# the forced port-53 redirects (they would hijack queries to a dead port).
+if [ -f /etc/dnsmasq.d/quota-dns-mode.conf ]; then
+    DNS_OPTION_LINE="# DNS = external resolver (quota-dns-mode.conf); gateway not advertised"
+    DNS_REDIRECT_RULES="        # external DNS mode: no forced DNS redirect (quota-dns-mode.conf)"
+else
+    DNS_OPTION_LINE="dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)"
+    DNS_REDIRECT_RULES="        ip saddr $CLIENT_NET udp dport 53 redirect to :53
+        ip saddr $CLIENT_NET tcp dport 53 redirect to :53
+        ip6 saddr $ULA_PREFIX udp dport 53 redirect to :53
+        ip6 saddr $ULA_PREFIX tcp dport 53 redirect to :53"
+fi
 
 # --- update safety: do not re-apply what did not change ------------------------
 # This script runs on EVERY update. Re-activating the LAN card's NetworkManager
@@ -577,12 +591,16 @@ mkdir -p "$CONF_DIR"
 mkdir -p /etc/dnsmasq.d
 # IPv6 Router Advertisements live in their OWN fragment (same content the app
 # writes at startup — quota/ipv6_setup.py — so install and update converge).
+# In external DNS mode the app owns this fragment's DNS advertisement
+# (quota/dns_mode.py reconciles it every tick); don't stomp it here.
+if [ ! -f /etc/dnsmasq.d/quota-dns-mode.conf ]; then
 cat > /etc/dnsmasq.d/quota-ipv6.conf <<EOF
 # Quota Manager — IPv6 dual-stack (generated, do not edit by hand).
 enable-ra
 dhcp-range=${ULA_NET}100,${ULA_NET}ffff,slaac,ra-names,12h
 dhcp-option=option6:dns-server,[$ULA_GW]
 EOF
+fi
 cat > /etc/sysctl.d/99-zz-quota-ipv6.conf <<EOF
 # Quota Manager — IPv6 dual-stack (generated, do not edit by hand).
 net.ipv6.conf.all.disable_ipv6 = 0
@@ -632,7 +650,7 @@ dhcp-authoritative
 dhcp-sequential-ip
 dhcp-range=$POOL_START,$POOL_END,$SUBNET_MASK,${LEASE_HOURS}h
 dhcp-option=3,$CLIENT_IP          # default gateway = the quota laptop
-dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)
+$DNS_OPTION_LINE
 # DNS: relay upstream. The box terminates the WAN, so there is no router
 # resolver on the LAN — forward straight to $UPSTREAM_DNS with all-servers.
 no-resolv
@@ -658,7 +676,7 @@ dhcp-authoritative
 dhcp-sequential-ip
 dhcp-range=$POOL_START,$POOL_END,$SUBNET_MASK,${LEASE_HOURS}h
 dhcp-option=3,$CLIENT_IP          # default gateway = the quota laptop
-dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)
+$DNS_OPTION_LINE
 # DNS: relay upstream (Android uses the gateway as a resolver; answer it).
 # Two upstreams for resilience: the router resolves via the ISP's DNS, and
 # 8.8.8.8 covers the case where the router's own resolver is flaky.
@@ -772,10 +790,7 @@ table inet quota_nat {
         type nat hook prerouting priority -100; policy accept;
         # Force all DNS traffic from client subnet to local dnsmasq (:53)
         # so domain filtering, adblocking, and browsing history always apply
-        ip saddr $CLIENT_NET udp dport 53 redirect to :53
-        ip saddr $CLIENT_NET tcp dport 53 redirect to :53
-        ip6 saddr $ULA_PREFIX udp dport 53 redirect to :53
-        ip6 saddr $ULA_PREFIX tcp dport 53 redirect to :53
+$DNS_REDIRECT_RULES
         $PORT80_RULE
     }
     chain postrouting {

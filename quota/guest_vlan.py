@@ -138,24 +138,37 @@ def in_subnet(ip: str, cfg: dict[str, Any]) -> bool:
         return False
 
 
-def dnsmasq_fragment(cfg: dict[str, Any]) -> str:
+def dnsmasq_fragment(cfg: dict[str, Any],
+                     dns_servers: list[str] | None = None) -> str:
+    """Guest DHCP scope. ``dns_servers`` is the external-DNS list (issue #125);
+    None/empty keeps the gateway itself as the guests' resolver."""
     net = ipaddress.ip_network(subnet_of(cfg))
     gw = cfg["gateway_ip"]
+    dns = ",".join(dns_servers) if dns_servers else gw
     return (
         "# Netrex guest VLAN (generated, do not edit by hand).\n"
         f"interface={iface_name(cfg['vlan_id'])}\n"
         f"dhcp-range=set:guestvlan,{cfg['pool_start']},{cfg['pool_end']},"
         f"{net.netmask},2h\n"
         f"dhcp-option=tag:guestvlan,option:router,{gw}\n"
-        f"dhcp-option=tag:guestvlan,option:dns-server,{gw}\n"
+        f"dhcp-option=tag:guestvlan,option:dns-server,{dns}\n"
     )
 
 
-def nft_ruleset(cfg: dict[str, Any], web_port: int) -> str:
-    """The whole ``inet quota_guest_vlan`` table, replaced atomically."""
+def nft_ruleset(cfg: dict[str, Any], web_port: int,
+                dns_servers: list[str] | None = None) -> str:
+    """The whole ``inet quota_guest_vlan`` table, replaced atomically.
+
+    In external-DNS mode the resolver usually sits on the LAN (RFC1918), which
+    the isolation drop would otherwise eat: guests may reach exactly the
+    configured DNS servers on port 53, nothing else private."""
     ifn = iface_name(cfg["vlan_id"])
     net = subnet_of(cfg)
     private = ", ".join(_RFC1918)
+    dns_allow = "".join(
+        f'    iifname "{ifn}" ip daddr {ip} {proto} dport 53 accept\n'
+        for ip in (dns_servers or []) if ip != cfg["gateway_ip"]
+        for proto in ("udp", "tcp"))
     return (
         f"table inet {TABLE}\n"
         f"delete table inet {TABLE}\n"
@@ -164,6 +177,7 @@ def nft_ruleset(cfg: dict[str, Any], web_port: int) -> str:
         "    type filter hook forward priority -110; policy accept;\n"
         f'    oifname "{ifn}" ct state new counter drop\n'
         f'    iifname "{ifn}" meta nfproto ipv6 counter drop\n'
+        + dns_allow +
         f'    iifname "{ifn}" ip daddr {{ {private} }} counter drop\n'
         "  }\n"
         "  chain input {\n"
@@ -241,13 +255,14 @@ class GuestVlan:
             raise RuntimeError(f"cannot write {path}: {exc}") from exc
 
     # -- public -----------------------------------------------------------
-    def apply(self, cfg: dict[str, Any], parent: str, web_port: int) -> bool:
+    def apply(self, cfg: dict[str, Any], parent: str, web_port: int,
+              dns_servers: list[str] | None = None) -> bool:
         """Make the host match ``cfg`` (enabled) or tear it down (disabled).
         Cache-gated: a second call with the same input and a healthy kernel is
         a no-op. Returns True when the host matches the request."""
         if not cfg.get("enabled"):
             return self.remove(cfg)
-        key = json.dumps([cfg, parent, web_port], sort_keys=True)
+        key = json.dumps([cfg, parent, web_port, dns_servers or []], sort_keys=True)
         ifn = iface_name(cfg["vlan_id"])
         try:
             if not _IF_RE.match(parent or ""):
@@ -273,7 +288,7 @@ class GuestVlan:
             # without its isolation. The rules match by interface name, so
             # they can be installed before the link exists; a rejected
             # ruleset leaves the previous table (and a down/absent link).
-            self.nft_path.write_text(nft_ruleset(cfg, web_port), encoding="utf-8")
+            self.nft_path.write_text(nft_ruleset(cfg, web_port, dns_servers), encoding="utf-8")
             code, out = self.run(["nft", "-f", str(self.nft_path)])
             if code != 0:
                 raise RuntimeError(f"nft rejected the guest rules: {out.strip()}")
@@ -291,7 +306,7 @@ class GuestVlan:
             code, out = self.run(["ip", "link", "set", ifn, "up"])
             if code != 0:
                 raise RuntimeError(f"cannot bring {ifn} up: {out.strip()}")
-            changed_dns |= self._write(self.dnsmasq_path, dnsmasq_fragment(cfg))
+            changed_dns |= self._write(self.dnsmasq_path, dnsmasq_fragment(cfg, dns_servers))
             if changed_dns:
                 self._restart_dnsmasq()
             self._applied = key

@@ -215,6 +215,16 @@ class GuestVlanUpdate(BaseModel):
     pool_end: str = ""
 
 
+class DnsModeUpdate(BaseModel):
+    """DNS mode settings (validated by ``quota.dns_mode.normalize``)."""
+
+    mode: str = "builtin"
+    primary: str = ""
+    secondary: str = ""
+    ipv6_servers: list[str] = []
+    ipv6_advertise: bool = True
+
+
 class GuestUpdate(BaseModel):
     #: Turn guest mode on/off (new devices become guests while on).
     enabled: Optional[bool] = None

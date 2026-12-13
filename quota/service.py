@@ -1672,6 +1672,31 @@ class QuotaService:
                     cfg["vlan_id"], gv.subnet_of(cfg)), "info")
         return cfg
 
+    async def get_dns_mode_config(self) -> dict[str, Any]:
+        """Saved DNS-mode config, normalized (built-in defaults if unset/bad)."""
+        from quota import dns_mode as dm
+        raw = await self.db.get_setting(dm.SETTING_KEY, "")
+        try:
+            return dm.normalize(json.loads(raw) if raw else {})
+        except (ValueError, TypeError):
+            return dm.normalize({})
+
+    async def set_dns_mode_config(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate + persist the DNS mode (``ValueError`` on bad input)."""
+        from quota import dns_mode as dm
+        cfg = dm.normalize(body)
+        was = (await self.get_dns_mode_config()).get("mode")
+        await self.db.set_setting(dm.SETTING_KEY, json.dumps(cfg))
+        if cfg["mode"] != was:
+            await self.db.add_event(
+                "External DNS mode enabled (%s) — browsing history, domain "
+                "blocklists and per-device DNS rules are off"
+                % ", ".join(dm.external_servers(cfg))
+                if cfg["mode"] == "external" else
+                "Built-in DNS mode restored — this gateway is the DNS server again",
+                "warn" if cfg["mode"] == "external" else "info")
+        return cfg
+
     async def get_wan_renew_config(self) -> dict[str, Any]:
         """Current WAN auto-renew settings + the last renewal time (ISO or "").
         Only reads the saved config for the WAN tab — the schedule itself only

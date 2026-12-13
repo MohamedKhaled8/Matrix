@@ -45,15 +45,23 @@ def _default_run(argv: list[str]) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or proc.stderr or "")
 
 
-def dnsmasq_fragment(prefix: str, gateway: str) -> str:
-    """RA + SLAAC/DHCPv6 config for the ULA ``prefix`` (e.g. ``fd00:da7a:2::/64``)."""
+def dnsmasq_fragment(prefix: str, gateway: str,
+                     dns_servers: list[str] | None = None) -> str:
+    """RA + SLAAC/DHCPv6 config for the ULA ``prefix`` (e.g. ``fd00:da7a:2::/64``).
+
+    ``dns_servers`` None advertises the gateway (built-in DNS); a list
+    advertises exactly those servers (external DNS, issue #125); an empty
+    list advertises none. RA/SLAAC are unaffected either way."""
     net = ipaddress.ip_network(prefix, strict=False)
     base = str(net.network_address)               # "fd00:da7a:2::"
+    servers = [gateway] if dns_servers is None else dns_servers
+    option6 = (f"dhcp-option=option6:dns-server,"
+               f"{','.join(f'[{s}]' for s in servers)}\n" if servers else "")
     return (
         "# Quota Manager — IPv6 dual-stack (generated, do not edit by hand).\n"
         "enable-ra\n"
         f"dhcp-range={base}100,{base}ffff,slaac,ra-names,12h\n"
-        f"dhcp-option=option6:dns-server,[{gateway}]\n"
+        + option6
     )
 
 
@@ -164,6 +172,7 @@ def ensure_ipv6_host_config(
     sysctl_path: Path | None = None,
     legacy_sysctl_path: Path | None = None,
     proc_root: Path | None = None,
+    dns_servers: list[str] | None = None,
 ) -> dict[str, bool]:
     """Bring dnsmasq + sysctl to the dual-stack state. Best-effort, never raises.
 
@@ -173,7 +182,7 @@ def ensure_ipv6_host_config(
     run = run or _default_run
     out = {"dnsmasq_changed": False, "sysctl_applied": False}
     try:
-        dns_text = dnsmasq_fragment(prefix, gateway)
+        dns_text = dnsmasq_fragment(prefix, gateway, dns_servers=dns_servers)
     except ValueError:
         log.warning("ipv6 setup: invalid dhcp.ipv6_prefix %r — skipping", prefix)
         return out

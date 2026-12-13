@@ -49,7 +49,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallBanRequest, FirewallConfigUpdate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
-                         GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
+                         DnsModeUpdate, GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
                          UplinkFailoverUpdate,
                          HistoryDelete,
                          LoginRequest, LoginSettingsUpdate, MacListsUpdate,
@@ -373,6 +373,7 @@ def create_app(
     wan_renew: Optional[Callable[[], object]] = None,
     uplink_status_getter: Optional[Callable[[dict], dict]] = None,
     guest_vlan_sync: Optional[Callable[[], object]] = None,
+    dns_mode_sync: Optional[Callable[[], object]] = None,
     lan_networks_getter: Optional[Callable[[], list[str]]] = None,
     shaping_state_getter: Optional[Callable[[], dict]] = None,
     active_ips_getter: Optional[Callable[[], Optional[set[str]]]] = None,
@@ -3693,6 +3694,30 @@ def create_app(
             res = await guest_vlan_sync()
             err = "" if res.get("ok") else str(res.get("error") or "apply failed")
         return await _guest_vlan_payload(err)
+
+    # -- DNS mode: built-in vs external resolver (issue #125) -------------------
+
+    async def _dns_mode_payload(error: str = "",
+                                warnings: list[str] | None = None) -> dict[str, Any]:
+        cfg = await service.get_dns_mode_config()
+        return {**cfg, "error": error, "warnings": warnings or []}
+
+    @app.get("/api/network/dns-mode", dependencies=[Depends(_require_auth)])
+    async def get_dns_mode() -> dict[str, Any]:
+        return await _dns_mode_payload()
+
+    @app.post("/api/network/dns-mode", dependencies=[Depends(_require_auth)])
+    async def set_dns_mode(body: DnsModeUpdate) -> dict[str, Any]:
+        try:
+            await service.set_dns_mode_config(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        err, warns = "", []
+        if dns_mode_sync is not None:
+            res = await dns_mode_sync()
+            err = "" if res.get("ok") else str(res.get("error") or "apply failed")
+            warns = list(res.get("warnings") or [])
+        return await _dns_mode_payload(err, warns)
 
     # -- Guest vouchers --------------------------------------------------------
 

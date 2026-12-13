@@ -66,6 +66,13 @@ case "$TOPO" in wan|lan) ;; *) die "TOPO='$TOPO' must be 'wan' or 'lan'" ;; esac
 [ -n "$LAN_IFINDEX" ] || die "LAN_IFINDEX not set (the app passes it)"
 [ -n "$CLIENT_IP" ] || die "CLIENT_IP not set"
 PPP_IF="${WAN_IF:-$LAN_IF}"
+# External DNS mode (issue #125): while the app fragment exists, do not
+# advertise the gateway as DNS — the fragment hands out the external resolver.
+if [ -f /etc/dnsmasq.d/quota-dns-mode.conf ]; then
+    DNS_OPTION_LINE="# DNS = external resolver (quota-dns-mode.conf); gateway not advertised"
+else
+    DNS_OPTION_LINE="dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)"
+fi
 
 _validate_lan() {
     local gateway_cidr="${1:-}"
@@ -206,7 +213,7 @@ dhcp-authoritative
 dhcp-sequential-ip
 dhcp-range=$POOL_START,$POOL_END,$SUBNET_MASK,${LEASE_HOURS}h
 dhcp-option=3,$CLIENT_IP          # default gateway = the quota laptop
-dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)
+$DNS_OPTION_LINE
 # DNS: relay upstream. The box terminates the WAN, so there is no router
 # resolver on the LAN — forward straight to $UPSTREAM_DNS.
 no-resolv
@@ -234,7 +241,7 @@ dhcp-authoritative
 dhcp-sequential-ip
 dhcp-range=$POOL_START,$POOL_END,$SUBNET_MASK,${LEASE_HOURS}h
 dhcp-option=3,$CLIENT_IP          # default gateway = the quota laptop
-dhcp-option=6,$CLIENT_IP          # DNS = the quota laptop (its dnsmasq forwards)
+$DNS_OPTION_LINE
 # DNS: relay upstream (Android uses the gateway as a resolver; answer it).
 no-resolv
 server=$WAN_GATEWAY

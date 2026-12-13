@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+Added:
+- **External DNS mode for AdGuard Home / Pi-hole users.** A new card on the Network page lets a separate DNS server handle name lookups while Netrex keeps doing DHCP, routing, quotas, speed limits and the firewall. Devices are handed the external server automatically (the second server is optional, so filtering cannot be bypassed), IPv6 DNS can be set or switched off separately from IPv6 addresses, and guest-network devices follow the same server. While external mode is on, browsing history, domain blocklists and per-device DNS rules are off because they need the built-in DNS — the card says so before you save. Switching back restores everything, and the setting survives restarts and updates.
+
 ## [0.6.6] — 2026-12-13
 
 > **⚠️ تحذير / WARNING — 0.6.5**

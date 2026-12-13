@@ -447,6 +447,11 @@ class Gateway:
         self._last_wan_renew: dict[str, object] | None = None
         #: backup-uplink failover monitor + its background loop (quota.uplinks)
         self.uplinks = UplinkMonitor(run=_default_run_command)
+        #: cached DNS-mode config (issue #125); refreshed by _sync_dns_mode
+        #: each tick so the IPv6-fragment reconcile renders the right DNS
+        from quota import dns_mode as _dns_mode
+        self._dns_mode_cfg: dict = _dns_mode.normalize({})
+        self._dns_mode_applier: object | None = None
         self._uplink_task: asyncio.Task | None = None
         self._uplink_started = False
         #: injectable PPPoE dial restarter (tests fake the systemctl calls);
@@ -954,13 +959,16 @@ class Gateway:
             ipv6_fragment = None
             if ipv6_enabled:
                 from quota.ipv6_setup import DNSMASQ_FRAGMENT, dnsmasq_fragment
+                from quota import dns_mode as _dm
+                _gw6 = getattr(self.cfg.dhcp, "ipv6_gateway", "") or "fd00:da7a:2::1"
                 ipv6_fragment = FragmentUpdate(
                     DNSMASQ_FRAGMENT,
                     dnsmasq_fragment(
                         getattr(self.cfg.dhcp, "ipv6_prefix", "")
                         or "fd00:da7a:2::/64",
-                        getattr(self.cfg.dhcp, "ipv6_gateway", "")
-                        or "fd00:da7a:2::1"))
+                        _gw6,
+                        dns_servers=_dm.ipv6_dns_servers(
+                            self._dns_mode_cfg, _gw6)))
             uplink_gateway = ""
             if getattr(self.cfg.engine, "topology", "lan") != "wan":
                 uplink_gateway = getattr(self.cfg.dhcp, "router_ip", "") or ""
@@ -1139,13 +1147,16 @@ class Gateway:
             ipv6_fragment = None
             if ipv6_enabled:
                 from quota.ipv6_setup import DNSMASQ_FRAGMENT, dnsmasq_fragment
+                from quota import dns_mode as _dm
+                _gw6 = getattr(self.cfg.dhcp, "ipv6_gateway", "") or "fd00:da7a:2::1"
                 ipv6_fragment = FragmentUpdate(
                     DNSMASQ_FRAGMENT,
                     dnsmasq_fragment(
                         getattr(self.cfg.dhcp, "ipv6_prefix", "")
                         or "fd00:da7a:2::/64",
-                        getattr(self.cfg.dhcp, "ipv6_gateway", "")
-                        or "fd00:da7a:2::1"))
+                        _gw6,
+                        dns_servers=_dm.ipv6_dns_servers(
+                            self._dns_mode_cfg, _gw6)))
             uplink_gateway = ""
             if getattr(self.cfg.engine, "topology", "lan") != "wan":
                 uplink_gateway = getattr(self.cfg.dhcp, "router_ip", "") or ""
@@ -2420,10 +2431,17 @@ class Gateway:
         #    touch the kernel; a DB edit lands here within one tick (<=15 s).
         await self._timed("_sync_shaping", self._sync_shaping(ip_to_mac_all))
 
+        # 5c. DNS mode (built-in vs external resolver, issue #125): reconcile
+        #     the fragment + forced-DNS redirects before the rules/guest syncs
+        #     below read the mode.
         # 6. Regenerate dnsmasq's domain-rule + tag config if anything
         #    changed (new device -> new tag, or a rule/preset/DNS-server
         #    edit that arrived without going through the API's immediate
         #    apply — e.g. a test or a future non-HTTP caller).
+        try:
+            await self._timed("_sync_dns_mode", self._sync_dns_mode())
+        except Exception:  # noqa: BLE001 — an optional feature never stalls a tick
+            log.exception("DNS mode sync failed")
         await self._timed("_sync_dns_rules", self._sync_dns_rules())
 
         # 6b. Reconcile the DHCP-refusal fragment for the STOP-NEW + Decline-random
@@ -2709,9 +2727,11 @@ class Gateway:
                     mac: [(r.get("ip", ""), r.get("ip6", "")) for r in rows]
                     for mac, rows in _db.static_leases_by_mac(static_leases_list).items()}
                 schedule_sites = await self.service.schedule_sites()
+                from quota import dns_mode as _dm
                 await asyncio.to_thread(
                     manager.apply, devices, rules, dns_servers, device_ids_by_user,
-                    static_map, schedule_sites)
+                    static_map, schedule_sites,
+                    _dm.is_external(self._dns_mode_cfg))
         except Exception:  # noqa: BLE001
             log.exception("failed to sync DNS filtering rules")
 
@@ -3036,6 +3056,44 @@ class Gateway:
         from quota.nftables import resolve_local_networks
         return resolve_local_networks(self.cfg.engine, self.cfg.dhcp)
 
+    async def _sync_dns_mode(self) -> dict[str, object]:
+        """Reconcile external/built-in DNS mode with the saved config (also
+        the API's immediate apply). Returns ``{ok, error, warnings}``."""
+        from quota import dns_mode as dm
+        cfg = await self.service.get_dns_mode_config()
+        self._dns_mode_cfg = cfg
+        if self._dns_mode_applier is None:
+            self._dns_mode_applier = dm.DnsMode(run=_default_run_command)
+        dhcp = self.cfg.dhcp
+        client_subnet = (getattr(self.cfg.engine, "client_subnet", "") or "").strip()
+        if not client_subnet and dhcp.gateway_ip and dhcp.subnet:
+            try:
+                client_subnet = str(ipaddress.ip_network(
+                    f"{dhcp.gateway_ip}/{dhcp.subnet}", strict=False))
+            except ValueError:
+                client_subnet = ""
+        ipv6_enabled = bool(getattr(dhcp, "ipv6_enable", False))
+        ok = await asyncio.to_thread(
+            self._dns_mode_applier.apply, cfg,
+            gateway_ip=dhcp.gateway_ip or "",
+            client_subnet=client_subnet,
+            ipv6_prefix=(getattr(dhcp, "ipv6_prefix", "") if ipv6_enabled else ""),
+            ipv6_gateway=getattr(dhcp, "ipv6_gateway", "") or "",
+            ipv6_enabled=ipv6_enabled)
+        return {"ok": ok, "error": self._dns_mode_applier.last_error,
+                "warnings": dm.warnings(
+                    cfg, gateway_ip=dhcp.gateway_ip or "",
+                    pool_start=getattr(dhcp, "pool_start", "") or "",
+                    pool_end=getattr(dhcp, "pool_end", "") or "")}
+
+    async def _apply_dns_mode_now(self) -> dict[str, object]:
+        """API hook: DNS mode saved — apply now, then the guest scope and the
+        domain-rule files that depend on the mode."""
+        res = await self._sync_dns_mode()
+        await self._sync_guest_vlan()
+        await self._sync_dns_rules()
+        return res
+
     async def _sync_guest_vlan(self) -> dict[str, object]:
         """Reconcile the guest VLAN with the saved config (also the API's
         immediate apply). Returns ``{ok, error}``."""
@@ -3043,9 +3101,13 @@ class Gateway:
             from quota.guest_vlan import GuestVlan
             self.guest_vlan = GuestVlan(run=self._ip_run)
         cfg = await self.service.get_guest_vlan_config(self._lan_networks())
+        from quota import dns_mode as _dm
+        dns_servers = (_dm.external_servers(self._dns_mode_cfg)
+                       if _dm.is_external(self._dns_mode_cfg) else None)
         ok = await asyncio.to_thread(
             self.guest_vlan.apply, cfg,
-            getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port)
+            getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port,
+            dns_servers)
         return {"ok": ok, "error": self.guest_vlan.last_error}
 
     async def _sync_vpn_share(self) -> None:
@@ -3747,6 +3809,7 @@ def main() -> None:
                          wan_renew=gateway._renew_wan_ip,
                          uplink_status_getter=gateway.uplinks.status,
                          guest_vlan_sync=gateway._sync_guest_vlan,
+                         dns_mode_sync=gateway._apply_dns_mode_now,
                          lan_networks_getter=gateway._lan_networks,
                          lan_binding_repair=lambda: gateway._reconcile_lan_bindings("manual"),
                          shaping_state_getter=gateway._shaping_state,

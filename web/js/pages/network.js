@@ -6,14 +6,14 @@ import { openDialog } from "../components/dialog.js";
 import { toast } from "../components/toast.js";
 
 let macArmed = "";
-const net = { cfg: null, guest: null, up: null, vlan: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
+const net = { cfg: null, guest: null, up: null, vlan: null, dns: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
 const macDraft = { allow: "", deny: "" };
-let draft = null, gdraft = null, udraft = null, vdraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
+let draft = null, gdraft = null, udraft = null, vdraft = null, ddraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
 
 async function load(ctx, force) {
   if (net.loading || (!force && net.cfg && Date.now() - net.at < 30000)) return;
   net.loading = true;
-  try { const [cfg, leases, macs, guest, vouchers, up, vlan] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers"), api.get("/api/network/uplinks").catch(() => null), api.get("/api/network/guest-vlan").catch(() => null)]); net.cfg = cfg; net.guest = guest; net.up = up; net.vlan = vlan; gdraft = null; udraft = null; vdraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
+  try { const [cfg, leases, macs, guest, vouchers, up, vlan, dns] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers"), api.get("/api/network/uplinks").catch(() => null), api.get("/api/network/guest-vlan").catch(() => null), api.get("/api/network/dns-mode").catch(() => null)]); net.cfg = cfg; net.guest = guest; net.up = up; net.vlan = vlan; net.dns = dns; gdraft = null; udraft = null; vdraft = null; ddraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
   catch { net.failAt = Date.now(); } finally { net.loading = false; ctx.touch(); }
 }
 
@@ -47,6 +47,11 @@ export default function network(ctx) {
   const vfield = (label, key, type, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input" + (type === "number" ? "" : " ltr"), type, spellcheck: "false", value: String(vdraft[key] ?? ""), oninput: (e) => { vdraft[key] = type === "number" ? (+e.target.value || 0) : e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const vsave = run(async () => { const r = await api.post("/api/network/guest-vlan", { ...vdraft }); if (r.error) throw new Error(r.error); }, t("n.saved"));
+  const dn = net.dns;
+  if (dn && !ddraft) ddraft = { mode: dn.mode || "builtin", primary: dn.primary || "", secondary: dn.secondary || "", ipv6_servers: (dn.ipv6_servers || []).join(", "), ipv6_advertise: dn.ipv6_advertise !== false };
+  const dfield = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
+    h("input", { class: "input ltr", type: "text", spellcheck: "false", value: String(ddraft[key] ?? ""), oninput: (e) => { ddraft[key] = e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
+  const dsave = run(async () => { const r = await api.post("/api/network/dns-mode", { ...ddraft, ipv6_servers: String(ddraft.ipv6_servers).split(/[\s,]+/).filter(Boolean) }); if (r.error) throw new Error(r.error); if (r.warnings && r.warnings.length) toast(r.warnings.join(" "), "bad"); }, t("n.saved"));
   const field = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(draft[key] ?? 0), oninput: (e) => { draft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const row = (title, sub, on, fn) => h("div", { class: "row-sw", style: { padding: "12px 0" } }, h("div", {}, h("b", {}, title), h("span", {}, sub)), sw(on, title, fn));
@@ -214,6 +219,15 @@ export default function network(ctx) {
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, vfield(t("n.vlan.start"), "pool_start", "text", t("n.vlan.pool.h")), vfield(t("n.vlan.end"), "pool_end", "text")),
       v.enabled ? h("div", { class: "kv", style: { margin: "12px 0 0" } }, h("div", {}, h("span", { class: "k" }, t("n.vlan.subnet")), h("span", { class: "v mono" }, v.subnet)), h("div", {}, h("span", { class: "k" }, t("n.vlan.devs")), h("span", { class: "v" }, num(v.devices || 0, 0)))) : null,
       h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: vsave }, t("n.save")))) : null,
+    dn ? h("section", { class: "card c12" },
+      h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.dns")), h("span", { class: "sub" }, t("n.dns.d"))), chip(dn.mode === "external" ? "warn" : "ok", dn.mode === "external" ? t("n.dns.external") : t("n.dns.builtin"))),
+      dn.error ? h("div", { class: "warnbox", style: { "margin-bottom": "14px" } }, dn.error) : null,
+      row(t("n.dns.on"), t("n.dns.on.d"), ddraft.mode === "external", () => { ddraft.mode = ddraft.mode === "external" ? "builtin" : "external"; ctx.touch(); }),
+      ddraft.mode === "external" ? h("div", { class: "warnbox", style: { margin: "12px 0" } }, t("n.dns.warn")) : null,
+      h("div", { class: "form-row", style: { "margin-top": "12px" } }, dfield(t("n.dns.primary"), "primary", t("n.dns.primary.h")), dfield(t("n.dns.secondary"), "secondary", t("n.dns.secondary.h"))),
+      h("div", { class: "form-row", style: { "margin-top": "12px" } }, dfield(t("n.dns.v6"), "ipv6_servers", t("n.dns.v6.h"))),
+      row(t("n.dns.v6adv"), t("n.dns.v6adv.d"), ddraft.ipv6_advertise, () => { ddraft.ipv6_advertise = !ddraft.ipv6_advertise; ctx.touch(); }),
+      h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: dsave }, t("n.save")))) : null,
     vouchersPanel(), macCard("allow"), macCard("deny"), h("datalist", { id: "qm-macs2" }, [...known].map(([m, n]) => h("option", { value: m }, n))),
     h("section", { class: "card c12" },
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.leases")), h("span", { class: "sub" }, t("n.leases.d"))), h("button", { type: "button", class: "btn primary sm", onclick: leaseDialog }, icon("plus", 15), t("n.leases.new"))),

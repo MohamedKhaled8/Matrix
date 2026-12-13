@@ -759,12 +759,23 @@ class DnsRuleManager:
               dns_servers: Iterable[tuple[str, Optional[int], str]],
               device_ids_by_user: dict[int, list[int]],
               static_leases: Optional[dict[str, str]] = None,
-              schedule_sites: Optional[Iterable[str]] = None) -> bool:
+              schedule_sites: Optional[Iterable[str]] = None,
+              external_dns: bool = False) -> bool:
         """Render + write the files. Reloads dnsmasq only if a file's
         content actually changed. Returns True if a reload was triggered.
-        ``schedule_sites`` None leaves the schedule file untouched."""
+        ``schedule_sites`` None leaves the schedule file untouched.
+        ``external_dns`` (issue #125) suppresses everything that needs the
+        built-in resolver — domain rules, per-device DNS tags, schedule-site
+        resolution — while keeping the tag/static-lease file intact."""
         tags_text = render_tags(devices, static_leases=static_leases)
-        rules_text = render_rules(rules, dns_servers, device_ids_by_user)
+        if external_dns:
+            off = ("# Netrex — external DNS mode: domain rules, per-device DNS\n"
+                   "# and schedule sites need the built-in resolver and are off.\n")
+            rules_text = off
+            if schedule_sites is not None:
+                schedule_sites = []
+        else:
+            rules_text = render_rules(rules, dns_servers, device_ids_by_user)
 
         tags_path = Path(self.conf_dir) / self.tags_file
         rules_path = Path(self.conf_dir) / self.rules_file
