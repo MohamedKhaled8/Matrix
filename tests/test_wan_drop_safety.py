@@ -151,7 +151,7 @@ def _restore_fn() -> str:
 
 
 def _run_restore(tmp: Path, *, topo: str, active: int, enabled: int,
-                 defroute: str = "") -> list[str]:
+                 defroute: str = "", prev_topo: str = "") -> list[str]:
     calls = tmp / "calls"
     calls.write_text("")
     script = (STUBS +
@@ -160,6 +160,7 @@ def _run_restore(tmp: Path, *, topo: str, active: int, enabled: int,
               _restore_fn() +
               f"TOPO={topo}\nPREV_TAKEN=1\nPREV_PPP_ACTIVE={active}\n"
               f"PREV_PPP_ENABLED={enabled}\nPREV_DEFROUTE={_q(defroute)}\n"
+              f"PREV_TOPO={prev_topo}\n"
               "_state_restore\n")
     proc = subprocess.run(["bash", "-c", script],
                           env={"PATH": "/usr/bin:/bin", "CALLS": str(calls)},
@@ -201,3 +202,53 @@ def test_topology_never_instant_restarts_the_dial():
     assert "systemctl stop quota-wan-ppp" in body
     assert 'pgrep -f "pppd call quota-wan"' in body
     assert "maxseg size set rt mtu" in body and "grep -q" in body
+
+
+def test_failed_lan_switch_restores_wan_even_when_dial_was_disabled(tmp_path):
+    """After an update the dial can be crash-looping or left disabled; the box
+    was still in WAN mode, so a failed switch must bring WAN back."""
+    calls = _run_restore(tmp_path, topo="lan", active=0, enabled=0, prev_topo="wan")
+    assert "_nic_wan" in calls
+    assert "systemctl enable quota-wan-ppp" in calls
+    assert "systemctl start quota-wan-ppp" in calls
+
+
+
+def _run_dnsmasq_reload(tmp: Path, sockets: str, fragment: str,
+                        ipv6: str = "0") -> subprocess.CompletedProcess:
+    text = TOPO.read_text(encoding="utf-8")
+    fn = "_dnsmasq_reload() {" + text.split("_dnsmasq_reload() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+    fn = fn.replace("/etc/", f"{tmp}/etc/").replace("/var/", f"{tmp}/var/")
+    (tmp / "etc/dnsmasq.d").mkdir(parents=True, exist_ok=True)
+    (tmp / "etc/dnsmasq.d/quota-gateway.conf").write_text(fragment)
+    (tmp / "sockets").write_text(sockets)
+    script = (STUBS + 'die() { echo "DIE $*" >&2; exit 1; }\n'
+              "dnsmasq() { :; }\nss() { cat \"$SOCKETS\"; }\n" + fn +
+              f"LAN_IF=eth0\nIPV6_ENABLE={ipv6}\n_dnsmasq_reload\n")
+    return subprocess.run(["bash", "-c", "set -euo pipefail\n" + script],
+                          env={"PATH": "/usr/bin:/bin", "CALLS": str(tmp / "calls"),
+                               "SOCKETS": str(tmp / "sockets"), "DIAL_ACTIVE": "1"},
+                          capture_output=True, text=True, timeout=30)
+
+
+_DNSMASQ = 'users:(("dnsmasq",pid=9,fd=4))'
+
+
+def test_dhcp_bound_to_the_card_passes(tmp_path):
+    r = _run_dnsmasq_reload(tmp_path, f"UNCONN 0 0 0.0.0.0%eth0:67 0.0.0.0:* {_DNSMASQ}\n",
+                            "interface=eth0\n")
+    assert r.returncode == 0, r.stderr
+
+
+def test_dhcp_on_two_interfaces_is_not_a_false_failure(tmp_path):
+    """Guest VLAN on: dnsmasq serves two interfaces, so its DHCP socket is
+    0.0.0.0:67 with no device. That failed the switch back to LAN."""
+    r = _run_dnsmasq_reload(tmp_path, f"UNCONN 0 0 0.0.0.0:67 0.0.0.0:* {_DNSMASQ}\n",
+                            "interface=eth0\nbind-interfaces\n")
+    assert r.returncode == 0, r.stderr
+
+
+def test_dhcp_not_serving_the_card_still_fails(tmp_path):
+    r = _run_dnsmasq_reload(tmp_path, f"UNCONN 0 0 0.0.0.0%eth1:67 0.0.0.0:* {_DNSMASQ}\n",
+                            "interface=eth0\n")
+    assert r.returncode != 0 and "not bound to eth0" in r.stderr

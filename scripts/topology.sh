@@ -58,6 +58,7 @@ ULA_GW="${ULA_GW:-${ULA_NET}1}"
 WAN_IF="${WAN_IF:-}"              # two-NIC layout: the NIC reaching the ONT/modem
 PPPOE_USER="${PPPOE_USER:-}"      # PPPoE credentials from the WAN tab (env ONLY,
 PPPOE_PASSWORD="${PPPOE_PASSWORD:-}"  # never argv — they must not show in `ps`)
+PREV_TOPO="${PREV_TOPO:-}"        # the mode the box is in now (rollback target)
 
 [ "$(id -u)" -eq 0 ] || die "must run as root"
 case "$TOPO" in wan|lan) ;; *) die "TOPO='$TOPO' must be 'wan' or 'lan'" ;; esac
@@ -293,7 +294,8 @@ _state_snapshot() {
 _state_restore() {
     [ "$PREV_TAKEN" = 1 ] || return 0
     set +e
-    if [ "$PREV_PPP_ACTIVE" = 1 ] || [ "$PREV_PPP_ENABLED" = 1 ]; then
+    if [ "$PREV_PPP_ACTIVE" = 1 ] || [ "$PREV_PPP_ENABLED" = 1 ] \
+            || [ "$PREV_TOPO" = "wan" ]; then
         # The box was in WAN mode: dialing, OR enabled but not active right
         # now (pppd between retries during an ISP outage / after a power cut).
         # The app rolls config.yaml + the DB back to WAN, so the dial must be
@@ -301,7 +303,7 @@ _state_restore() {
         # no internet until someone fixes it by hand.
         warn "apply failed - restoring the previous WAN (PPPoE) state"
         ( _nic_wan ) >/dev/null 2>&1 || warn "could not restore the WAN NIC addresses"
-        if [ "$PREV_PPP_ENABLED" = 1 ]; then
+        if [ "$PREV_PPP_ENABLED" = 1 ] || [ "$PREV_TOPO" = "wan" ]; then
             systemctl enable quota-wan-ppp >/dev/null 2>&1
         fi
         systemctl reset-failed quota-wan-ppp >/dev/null 2>&1
@@ -359,10 +361,22 @@ _dnsmasq_reload() {
     local sockets
     sockets="$(ss -H -lunp)" \
         || die "could not inspect dnsmasq DHCP sockets; previous fragment will be restored"
+    # dnsmasq ties its DHCP socket to the card (0.0.0.0%eth0:67) only when it
+    # serves ONE interface. With a second one (the guest VLAN) it listens on
+    # 0.0.0.0:67 and filters per interface itself, so that is fine as long as
+    # our fragment names $LAN_IF (it was a false "not bound" that failed the
+    # switch back to LAN).
+    local multi=0
+    if printf '%s\n' "$sockets" | grep -Eq "0\.0\.0\.0:67[[:space:]].*dnsmasq" \
+            && grep -qx "interface=$LAN_IF" /etc/dnsmasq.d/quota-gateway.conf; then
+        multi=1
+    fi
     printf '%s\n' "$sockets" | grep -Eq "0\.0\.0\.0%${LAN_IF}:67([[:space:]]|$)" \
+        || [ "$multi" = 1 ] \
         || die "dnsmasq DHCPv4 is not bound to $LAN_IF; previous fragment will be restored"
     if [ "$IPV6_ENABLE" = 1 ]; then
         printf '%s\n' "$sockets" | grep -Fq "[::]%${LAN_IF}:547 " \
+            || { [ "$multi" = 1 ] && printf '%s\n' "$sockets" | grep -Eq "\[::\]:547[[:space:]].*dnsmasq"; } \
             || die "dnsmasq DHCPv6 is not bound to $LAN_IF; previous fragment will be restored"
     fi
     DNSMASQ_PENDING=0

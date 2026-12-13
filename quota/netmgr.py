@@ -416,6 +416,10 @@ class TopologyManager:
         selection = selection or self.resolve_lan()
         return {
             "TOPO": topology,
+            # The mode the box is in NOW: a failed apply restores WAN (dial
+            # enabled + started) whenever it was WAN, even if pppd happened to
+            # be between retries when the applier looked.
+            "PREV_TOPO": (getattr(cfg.engine, "topology", "") or "lan"),
             "LAN_IF": selection.name,
             "LAN_IFINDEX": str(selection.ifindex),
             "LAN_IP": str(lan["uplink_ip"]),
