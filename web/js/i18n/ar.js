@@ -52,7 +52,7 @@ export default {
   "vpn.routing.note.shareoff": "مشاركة الـ VPN مقفولة — الترافيك بيعدّي مباشرة حتى للأجهزة المتظبطة على Via VPN.",
   "vpn.route_all": "الكل عبر VPN", "vpn.direct_all": "الكل مباشر", "vpn.tab.users": "الأشخاص", "vpn.tab.devices": "الأجهزة",
   "vpn.search": "ابحث بالاسم أو MAC…", "vpn.via_vpn": "عبر VPN", "vpn.direct": "مباشر",
-  "vpn.nodes": "عقد VPN", "vpn.add": "إضافة عقدة", "vpn.nonodes": "لا توجد عقد بعد. أضف واحدة بلصق رابط.",
+  "vpn.loaderr": "تعذّر تحميل القائمة من الخادم.", "vpn.retry": "إعادة المحاولة", "vpn.nodes": "عقد VPN", "vpn.add": "إضافة عقدة", "vpn.nonodes": "لا توجد عقد بعد. أضف واحدة بلصق رابط.",
   "vpn.insecure": "السماح بـ TLS غير آمن", "vpn.insecure.d": "تخطي فحص الشهادات. فقط للسيرفرات الموثوقة.",
   "vpn.ping": "اختبار", "vpn.timeout": "انتهت المهلة", "vpn.edit": "تعديل", "vpn.delete": "حذف",
   "vpn.logs": "سجلات النواة", "vpn.nologs": "(لا توجد سجلات بعد)", "vpn.refresh": "تحديث",
