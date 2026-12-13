@@ -145,6 +145,52 @@ def check_internet_dns(servers: tuple[str, ...] = ("8.8.8.8", "1.1.1.1"),
     return False
 
 
+#: Probe targets for :func:`probe_router_internet` (not the ones the normal
+#: internet probe uses, so the two can never be confused in a capture).
+ROUTER_PROBE_HOSTS = ("9.9.9.9", "1.0.0.1")
+
+
+def probe_router_internet(router_ip: str, interface: str,
+                          hosts: tuple[str, ...] = ROUTER_PROBE_HOSTS,
+                          run_command: RunCommand | None = None,
+                          connect: Callable | None = None,
+                          timeout: float = 2.0) -> bool:
+    """True when the ISP router at ``router_ip`` reaches the internet BY ITSELF.
+
+    In WAN mode the router must be a pure bridge. If it answers on its old
+    admin address AND carries internet, it is dialing PPPoE with the box's own
+    account (a power cut reset it to routed mode, or someone turned its dial
+    back on) and the ISP's one-session-per-username rule keeps the box out.
+    A bridged router cannot pass this probe: nothing answers at ``router_ip``.
+
+    Only meant to run while ppp0 is DOWN (no default route exists then). It adds
+    one throwaway /32 host route per target through the router, connects,
+    and always removes the route again. Never raises; any doubt is False.
+    """
+    try:
+        ipaddress.IPv4Address(router_ip)
+    except ValueError:
+        return False
+    if not interface or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", interface):
+        return False
+    run = run_command or _default_run_command
+    connect = connect or socket.create_connection
+    for host in hosts:
+        code, _out = run(["ip", "route", "replace", f"{host}/32", "via",
+                          router_ip, "dev", interface, "metric", "900"])
+        if code != 0:
+            continue
+        try:
+            with connect((host, 443), timeout=timeout):
+                return True
+        except OSError:
+            continue
+        finally:
+            run(["ip", "route", "del", f"{host}/32", "via", router_ip,
+                 "dev", interface])
+    return False
+
+
 #: Seconds between stopping and starting the dial. We/ETIS allow one session
 #: per username and keep the old one for a few seconds after it is torn down;
 #: an instant re-dial lands as a SECOND session, which gets a dead 100.127.x
@@ -176,10 +222,15 @@ def restart_pppoe(interface: str = "ppp0",
     # stop -> wait for pppd to be really gone -> settle -> start, not `restart`:
     # see PPPOE_SETTLE_S.
     rc, out = run(["systemctl", "stop", "quota-wan-ppp"])
+    stop_error = ""
     if rc != 0:
-        return {"restarted": False, "state": "unknown", "stage": "service",
-                "detail": out.strip() or
-                f"systemctl stop quota-wan-ppp exited {rc}"}
+        # A failed stop can mean the unit is already down, mid-teardown, or
+        # in a failed state — returning here could leave the box with no
+        # dial at all. Clear any failed state and still go through the
+        # wait/settle/start below (with its retry); only a failed START is
+        # reported as a failed renew.
+        stop_error = out.strip() or f"systemctl stop quota-wan-ppp exited {rc}"
+        run(["systemctl", "reset-failed", "quota-wan-ppp"])
     # pppd sends its PADT while shutting down; starting before it is gone
     # leaves the ISP holding the old session (a second, dead one).
     for _ in range(PPPD_EXIT_WAIT_S):
@@ -197,15 +248,17 @@ def restart_pppoe(interface: str = "ppp0",
         rc, out = run(["systemctl", "start", "quota-wan-ppp"])
     if rc != 0:
         return {"restarted": False, "state": "unknown", "stage": "service",
-                "detail": out.strip() or
+                "detail": out.strip() or stop_error or
                 f"systemctl start quota-wan-ppp exited {rc}"}
     code, out2 = run(["systemctl", "is-active", "quota-wan-ppp"])
     text = (out2 or "").strip().lower()
     state = text if text in ("active", "inactive") else "unknown"
-    return {"restarted": True, "state": state,
-            "detail": f"quota-wan-ppp restarted — the PPPoE session re-dialed "
-                      f"on {interface} (a fresh public IP if the ISP rotates "
-                      f"it per session)"}
+    detail = (f"quota-wan-ppp restarted — the PPPoE session re-dialed "
+              f"on {interface} (a fresh public IP if the ISP rotates "
+              f"it per session)")
+    if stop_error:
+        detail += f" (stopping first reported: {stop_error})"
+    return {"restarted": True, "state": state, "detail": detail}
 
 
 #: Seconds to wait for the old pppd to exit after ``systemctl stop``.
@@ -213,7 +266,8 @@ PPPD_EXIT_WAIT_S = 15
 
 
 def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
-                   journal: str = "") -> dict[str, str]:
+                   journal: str = "",
+                   router_online: bool = False) -> dict[str, str]:
     """Say WHICH stage of the PPPoE connection is failing and what to do.
 
     Stages, in the order a connection goes through them: ``link`` (no answer
@@ -223,8 +277,13 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
     but nothing reaches the internet), ``ok``. ``code`` is a stable key the
     dashboard translates (``wan.diag.<code>``); ``detail`` is the matching
     pppd log line, if any. Pure function: ``journal`` is the tail of
-    ``journalctl -u quota-wan-ppp``.
+    ``journalctl -u quota-wan-ppp``. ``router_online`` is True when the ISP
+    router (the box's old uplink) was PROVEN to carry internet by itself while
+    ppp0 is down: it is dialing the same account, which is exactly why the box
+    cannot get the one session the ISP allows (code ``router-dialing``).
     """
+    if router_online and not (link_up and ppp_ip and internet):
+        return {"stage": "session", "code": "router-dialing", "detail": ""}
     lines = [ln.strip() for ln in (journal or "").splitlines() if ln.strip()]
     low = [ln.lower() for ln in lines]
 
@@ -238,11 +297,16 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
     # over (live box: connected, "Modem hangup" 30 s later, new session). That
     # is almost always a second dialer on the same username (the router not in
     # bridge mode, or another box) kicking this one, so waiting never helps.
-    hangups = sum(1 for lw in low if "modem hangup" in lw
-                  or "connection terminated" in lw)
+    # One real drop logs BOTH "Modem hangup" and "Connection terminated", so
+    # count each kind separately and take the larger: a single drop is not
+    # "flapping". A live box showed ~10 sessions in a row that each lived 30 s
+    # and were then hung up by the ISP (PADT), with no auth/IPCP line at all.
+    hangups = max(sum(1 for lw in low if "modem hangup" in lw),
+                  sum(1 for lw in low if "connection terminated" in lw))
     if hangups >= 2 and not (link_up and ppp_ip and internet):
+        why = last("modem hangup", "connection terminated")
         return {"stage": "session", "code": "flapping",
-                "detail": last("modem hangup", "connection terminated")}
+                "detail": f"{hangups}x: {why}" if why else str(hangups)}
     if link_up and ppp_ip and not is_cgnat(ppp_ip):
         if internet:
             return {"stage": "ok", "code": "ok", "detail": ""}
@@ -272,11 +336,13 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
 
 
 def read_pppoe_journal(run_command: RunCommand | None = None,
-                       lines: int = 60) -> str:
+                       lines: int = 300) -> str:
     """Tail of the PPPoE dial unit's log (empty when unreadable)."""
     run = run_command or _default_run_command
-    code, out = run(["journalctl", "-u", "quota-wan-ppp", "-n", str(lines),
-                     "--no-pager", "-o", "cat"])
+    # -b: this boot only. Lines from before a power cut / reboot describe a
+    # session that no longer exists and made the diagnosis name a stale cause.
+    code, out = run(["journalctl", "-u", "quota-wan-ppp", "-b", "-n",
+                     str(lines), "--no-pager", "-o", "cat"])
     return out if code == 0 else ""
 
 
@@ -297,7 +363,11 @@ def is_cgnat(address: str) -> bool:
 
 
 #: pppd options every WAN peer file must carry (see scripts/topology.sh).
-PPP_PEER_OPTIONS = ("holdoff 20", "lcp-echo-interval 10", "lcp-echo-failure 6")
+#: ``debug`` makes pppd log every LCP/auth/IPCP packet to the journal (the
+#: password is hidden by ``hide-password``), so a dial that dies before it
+#: gets an address shows WHY (auth refused, no LCP reply, ...) next time.
+PPP_PEER_OPTIONS = ("holdoff 20", "lcp-echo-interval 10", "lcp-echo-failure 6",
+                    "debug")
 
 
 def ensure_ppp_peer_options(path: str = "/etc/ppp/peers/quota-wan",

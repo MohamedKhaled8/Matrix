@@ -304,6 +304,30 @@ def test_restart_pppoe_reports_inactive_state():
     assert out["state"] == "inactive"
 
 
+def test_restart_pppoe_failed_stop_still_starts_the_dial():
+    """A failed `systemctl stop` (unit already down / failed state) must not
+    abort the renew: reset-failed, then start anyway — returning early could
+    leave the box with no dial at all (issue #128)."""
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        if argv[0] == "pgrep":
+            return (1, "")
+        if argv[1] == "stop":
+            return (1, "Failed to stop quota-wan-ppp.service: Unit not loaded.")
+        if argv[1] == "is-active":
+            return (0, "active\n")
+        return (0, "")
+
+    out = restart_pppoe("ppp0", run_command=run, sleep=_no_sleep)
+    assert out["restarted"] is True
+    assert out["state"] == "active"
+    assert "Unit not loaded" in out["detail"]
+    assert ["systemctl", "reset-failed", "quota-wan-ppp"] in calls
+    assert ["systemctl", "start", "quota-wan-ppp"] in calls
+
+
 def test_restart_pppoe_failed_restart_is_honest():
     """A failing restart never claims success — it carries the stderr detail."""
     out = restart_pppoe(
@@ -372,8 +396,111 @@ def test_diagnose_pppoe_flags_repeated_isp_hangups():
     """Live box: connected, 'Modem hangup' 30 s later, re-connected with a new
     session — another dialer on the same username is kicking this one."""
     journal = ("PPP session is 42690\nModem hangup\nConnection terminated.\n"
-               "Sent PADT\nPPP session is 7065\n")
+               "Sent PADT\nPPP session is 7065\nModem hangup\n"
+               "Connection terminated.\nSent PADT\nPPP session is 7066\n")
     d = diagnose_pppoe(True, "10.1.2.3", False, journal)
     assert (d["stage"], d["code"]) == ("session", "flapping")
     # a healthy line is never called flapping, even with old hangups in the log
     assert diagnose_pppoe(True, "10.1.2.3", True, journal)["code"] == "ok"
+
+
+# -- the router is dialing the same PPPoE account (power-cut incident) --------
+
+from quota.topology import probe_router_internet, read_pppoe_journal  # noqa: E402
+
+
+def test_diagnose_names_a_router_that_dials_the_same_account():
+    journal = "Modem hangup\nConnection terminated.\nModem hangup\n"
+    d = diagnose_pppoe(False, "", False, journal, router_online=True)
+    assert (d["stage"], d["code"]) == ("session", "router-dialing")
+    # a working line is never blamed on the router
+    assert diagnose_pppoe(True, "10.1.2.3", True, journal,
+                          router_online=True)["code"] == "ok"
+    # without the proof the old diagnosis is unchanged
+    assert diagnose_pppoe(False, "", False, journal)["code"] == "flapping"
+
+
+class _Run:
+    def __init__(self, route_ok=True):
+        self.calls = []
+        self.route_ok = route_ok
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        return (0 if self.route_ok else 2), ""
+
+
+def _connector(reachable):
+    class _Conn:
+        def __init__(self, addr, timeout):
+            if addr[0] not in reachable:
+                raise OSError("unreachable")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    return _Conn
+
+
+def test_router_probe_true_when_the_router_carries_internet_and_cleans_up():
+    run = _Run()
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=run,
+                                 connect=_connector({"9.9.9.9"})) is True
+    added = [c for c in run.calls if c[:3] == ["ip", "route", "replace"]]
+    deleted = [c for c in run.calls if c[:3] == ["ip", "route", "del"]]
+    assert added and added[0][3] == "9.9.9.9/32" and "192.168.1.1" in added[0]
+    assert len(deleted) == len(added)          # every throwaway route removed
+
+
+def test_router_probe_false_for_a_bridged_router_and_removes_its_routes():
+    run = _Run()
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=run,
+                                 connect=_connector(set())) is False
+    added = [c for c in run.calls if c[:3] == ["ip", "route", "replace"]]
+    deleted = [c for c in run.calls if c[:3] == ["ip", "route", "del"]]
+    assert len(added) == 2 and len(deleted) == 2
+
+
+def test_router_probe_never_raises_and_rejects_bad_input():
+    assert probe_router_internet("", "eth0") is False
+    assert probe_router_internet("not-an-ip", "eth0") is False
+    assert probe_router_internet("192.168.1.1", "eth0; rm -rf /") is False
+    assert probe_router_internet("192.168.1.1", "eth0", run_command=_Run(False),
+                                 connect=_connector({"9.9.9.9"})) is False
+
+
+def test_pppoe_journal_is_read_for_this_boot_only():
+    seen = []
+    read_pppoe_journal(run_command=lambda argv: (seen.append(argv), (0, "x"))[1])
+    assert "-b" in seen[0]
+
+
+def test_a_single_isp_drop_is_not_called_flapping():
+    one = "PPP session is 1\nModem hangup\nConnection terminated.\nSent PADT\n"
+    assert diagnose_pppoe(False, "", False, one)["code"] == "stalled"
+
+
+def test_ten_short_sessions_with_no_auth_line_are_flapping_with_a_count():
+    """Live box after a power cut: 'Connect: ppp0 <--> ens33', 30 s later
+    'Modem hangup / Connection terminated / Sent PADT', ten times."""
+    block = ("Connect: ppp0 <--> ens33\nModem hangup\n"
+             "Connection terminated.\nSent PADT\n")
+    d = diagnose_pppoe(False, "", False, block * 10)
+    assert (d["stage"], d["code"]) == ("session", "flapping")
+    assert d["detail"].startswith("10x")
+    # no router proof needed, and the router proof still wins when present
+    assert diagnose_pppoe(False, "", False, block * 10,
+                          router_online=True)["code"] == "router-dialing"
+
+
+def test_peer_options_include_debug_so_the_journal_shows_auth_and_ipcp(tmp_path):
+    from quota.topology import PPP_PEER_OPTIONS, ensure_ppp_peer_options
+    assert "debug" in PPP_PEER_OPTIONS
+    peer = tmp_path / "quota-wan"
+    peer.write_text("plugin pppoe.so\neth0\nholdoff 20\nlcp-echo-interval 10\n"
+                    "lcp-echo-failure 6\n")
+    assert ensure_ppp_peer_options(str(peer)) is True
+    assert "debug" in peer.read_text().split()
+    assert ensure_ppp_peer_options(str(peer)) is False       # idempotent

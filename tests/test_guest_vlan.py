@@ -58,21 +58,38 @@ def test_dnsmasq_fragment_is_minimal():
 
 
 class FakeHost:
-    """Records commands; models the VLAN link, nft table and dnsmasq state."""
+    """Records commands; models the VLAN links, nft table and dnsmasq state."""
 
     def __init__(self, dnsmasq_ok=True):
         self.cmds, self.links, self.table, self.dnsmasq_ok = [], {}, False, dnsmasq_ok
+        self.up = set()                 # links currently up
+        self.nft_ok = True              # False: `nft -f` is rejected
+        self.del_ok = True              # False: `ip link del` fails
 
     def __call__(self, argv):
         self.cmds.append(argv)
         if argv[:4] == ["ip", "-d", "-o", "link"]:
             vid = self.links.get(argv[-1])
             return (0, f"3: {argv[-1]}: vlan protocol 802.1Q id {vid}") if vid else (1, "")
+        if argv[:4] == ["ip", "-o", "link", "show"]:
+            return 0, "\n".join(
+                f"{i + 3}: {name}@eth0: <BROADCAST,MULTICAST> mtu 1500"
+                for i, name in enumerate(sorted(self.links)))
         if argv[:3] == ["ip", "link", "add"]:
             self.links[argv[argv.index("name") + 1]] = int(argv[-1])
         if argv[:3] == ["ip", "link", "del"]:
+            if not self.del_ok:
+                return 1, "RTNETLINK answers: Operation not permitted"
             self.links.pop(argv[3], None)
+            self.up.discard(argv[3])
+        if argv[:3] == ["ip", "link", "set"]:
+            if argv[-1] == "up":
+                self.up.add(argv[3])
+            elif argv[-1] == "down":
+                self.up.discard(argv[3])
         if argv[:2] == ["nft", "-f"]:
+            if not self.nft_ok:
+                return 1, "Error: syntax error, unexpected junk"
             self.table = True
         if argv[:3] == ["nft", "delete", "table"]:
             self.table = False
@@ -123,12 +140,57 @@ def test_rolls_back_when_dnsmasq_will_not_start(tmp_path):
     assert "rolled back" in m.last_error
 
 
-def test_vlan_id_change_recreates_link(tmp_path):
+def test_vlan_id_change_removes_old_link(tmp_path):
     host = FakeHost()
     m = _mgr(tmp_path, host)
-    m.apply(_cfg(), "eth0", 8080)
-    m.apply(_cfg(vlan_id=30), "eth0", 8080)
-    assert host.links == {"qvlan20": 20, "qvlan30": 30} or host.links.get("qvlan30") == 30
+    assert m.apply(_cfg(), "eth0", 8080)
+    assert m.apply(_cfg(vlan_id=30), "eth0", 8080)
+    # the old interface must be gone, not left up without isolation (#126)
+    assert host.links == {"qvlan30": 30} and host.up == {"qvlan30"}
+
+
+def test_apply_removes_stale_guest_link(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    assert m.apply(_cfg(), "eth0", 8080)
+    host.links["qvlan99"] = 99            # leftover from an earlier config
+    host.up.add("qvlan99")
+    assert m.apply(_cfg(), "eth0", 8080)  # same config still self-heals
+    assert host.links == {"qvlan20": 20} and host.up == {"qvlan20"}
+
+
+def test_remove_cleans_all_guest_links(tmp_path):
+    host = FakeHost()
+    host.links = {"qvlan20": 20, "qvlan30": 30}   # leaked pair, config says off
+    host.up = {"qvlan20", "qvlan30"}
+    host.table = True
+    m = _mgr(tmp_path, host)
+    assert m.apply(gv.normalize({}), "eth0", 8080)
+    assert not host.links and not host.up and not host.table
+
+
+def test_remove_failure_keeps_isolation_and_retries(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    assert m.apply(_cfg(), "eth0", 8080)
+    host.del_ok = False
+    assert not m.apply({**_cfg(), "enabled": False}, "eth0", 8080)
+    # link stranded => its firewall table must still be there, not "clean"
+    assert host.links == {"qvlan20": 20} and host.table and m.last_error
+    host.del_ok = True
+    assert m.apply({**_cfg(), "enabled": False}, "eth0", 8080)   # retry works
+    assert not host.links and not host.table
+
+
+def test_nft_failure_leaves_no_up_interface(tmp_path):
+    host = FakeHost()
+    host.nft_ok = False
+    m = _mgr(tmp_path, host)
+    assert not m.apply(_cfg(), "eth0", 8080)
+    assert not host.up and not host.links     # firewall first, link never came up
+    host.nft_ok = True
+    assert m.apply(_cfg(), "eth0", 8080)      # and the retry succeeds
+    assert host.links == {"qvlan20": 20} and host.up == {"qvlan20"} and host.table
 
 
 def test_unknown_parent_is_an_error_not_a_crash(tmp_path):

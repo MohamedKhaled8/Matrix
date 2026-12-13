@@ -91,6 +91,18 @@ class TestEnsureNatTable:
         adds = [c for c in nft.calls if c[0:2] == ["nft", "add"]]
         assert adds == []
 
+    def test_rebuilt_table_gets_the_ppp0_mss_clamp(self) -> None:
+        """WAN mode: a NAT table rebuilt by the self-heal must clamp MSS on
+        ppp0 like the setup script's table, or HTTPS stalls behind PPPoE."""
+        nft = FakeNftNat()
+        assert ensure_nat_table("192.168.2.0/24", run=nft) is True
+        rules = nft.rules.get(NFT_TABLE, [])
+        assert any('oifname "ppp0"' in r and "maxseg size set rt mtu" in r
+                   for r in rules)
+        # A healthy table is left alone (no second copy).
+        ensure_nat_table("192.168.2.0/24", run=nft)
+        assert sum("maxseg" in r for r in nft.rules[NFT_TABLE]) == 1
+
     def test_skips_when_no_subnet(self) -> None:
         nft = FakeNftNat()
         assert ensure_nat_table("", run=nft) is True
@@ -507,3 +519,56 @@ def test_nm_list_unescapes_terse_ipv6():
     assert _nm_list("192.168.2.1/24,192.168.1.110/24") == [
         "192.168.2.1/24", "192.168.1.110/24"]
     assert _nm_list("--") == []
+
+
+def test_nm_unchanged_profile_is_not_reapplied():
+    """0.6.5 regression: with the IPv6 unescape fixed, every start and every
+    60 s LAN reconcile ran `nmcli connection modify` + `nmcli device reapply`
+    on the LAN card even when nothing changed. In single-NIC WAN mode that is
+    the PPPoE card. An already-correct, active profile must not be touched."""
+    from quota.startup_health import _persist_nm_addresses
+    calls = []
+    methods = {"v6": "auto"}
+
+    def nm(argv):
+        calls.append(argv)
+        if argv == ["nmcli", "-g", "RUNNING", "general"]:
+            return 0, "running\n"
+        if argv == ["nmcli", "-g", "GENERAL.CON-UUID", "device", "show", "ens33"]:
+            return 0, "u1\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.addresses"]:
+            return 0, "192.168.2.1/24, 192.168.1.110/24\n"
+        if argv[:3] == ["nmcli", "-g", "ipv6.addresses"]:
+            return 0, "fd00\\:da7a\\:2\\:\\:1/64\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.method"]:
+            return 0, "manual\n"
+        if argv[:3] == ["nmcli", "-g", "ipv6.method"]:
+            return 0, methods["v6"] + "\n"
+        if argv[:3] == ["nmcli", "-g", "ipv4.gateway"]:
+            return 0, "\n"
+        return 0, ""
+
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "")
+    assert not any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)
+    assert not any("reapply" in c or c[:3] == ["nmcli", "connection", "up"]
+                   for c in calls)
+
+    # A real change (missing client address) is still written and reapplied.
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.3.1/24"],
+                                 ["fd00:da7a:2::1/64"], "")
+    assert any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)
+    assert ["nmcli", "device", "reapply", "ens33"] in calls
+
+    # WAN mode, single NIC: the card carries PPPoE, so no SLAAC/DHCPv6 on it.
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "", pppoe_card=True)
+    change = next(c for c in calls if c[:3] == ["nmcli", "connection", "modify"])
+    assert change[change.index("ipv6.method") + 1] == "manual"
+    methods["v6"] = "manual"
+    calls.clear()
+    assert _persist_nm_addresses(nm, "ens33", ["192.168.2.1/24", "192.168.1.110/24"],
+                                 ["fd00:da7a:2::1/64"], "", pppoe_card=True)
+    assert not any(c[:3] == ["nmcli", "connection", "modify"] for c in calls)

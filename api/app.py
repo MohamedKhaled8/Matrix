@@ -73,6 +73,7 @@ from core.config import WafConfig, WebConfig, atomic_write_text
 from quota import daily_plan as _dp
 from quota import db as _db
 from quota import dns_rules as _dns_rules
+from quota import vpnshare as _vpnshare
 from quota.firewall import dict_to_config as _firewall_dict_to_config
 from quota.guest_state import is_pending_guest
 from quota.service_name import service_name
@@ -922,6 +923,11 @@ def create_app(
         except Exception:  # noqa: BLE001 - a bad schedule must not break the page
             log.exception("schedules: could not resolve cuts")
             sched_cuts = {}
+        # VPN tag state: one read per dashboard build. Share off -> no tags.
+        _vs = await _vpn_share_payload()
+        _vs_on = bool(_vs.get("enabled"))
+        _vs_state = str((_vs.get("status") or {}).get("state") or "")
+        _vs_subnet = (getattr(report_config, "client_subnet", "") or "").strip()
         for d in devices:
             # Blacklisted MACs are hidden from Management: they live ONLY in
             # the Network-tab blacklist (a delete wrote them there, or the
@@ -946,6 +952,11 @@ def create_app(
                 ipv6_direct=dev_mac in direct_macs,
                 lan_usage=lan_by_device.get(d.id))
             dev_view["daily_share_gb"] = float(d.daily_share_gb or 0.0)
+            # VPN share tag: through / exempt / down / outside ("" = share off
+            # or the box itself, which shows no tag).
+            dev_view["vpn_route"] = ("" if dev_view["gateway"] else _vpnshare.route_state(
+                _vs_on, _vs_state, bool(dev_view["vpn_bypass_effective"]),
+                dev_view.get("ip") or "", _vs_subnet))
             # which VLAN the device sits on (0 = the main LAN)
             dev_view["vlan"] = (int(_vlan_cfg["vlan_id"])
                                 if _gv.in_subnet(dev_view.get("ip") or "", _vlan_cfg)
