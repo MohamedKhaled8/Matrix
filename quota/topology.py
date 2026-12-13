@@ -222,10 +222,15 @@ def restart_pppoe(interface: str = "ppp0",
     # stop -> wait for pppd to be really gone -> settle -> start, not `restart`:
     # see PPPOE_SETTLE_S.
     rc, out = run(["systemctl", "stop", "quota-wan-ppp"])
+    stop_error = ""
     if rc != 0:
-        return {"restarted": False, "state": "unknown", "stage": "service",
-                "detail": out.strip() or
-                f"systemctl stop quota-wan-ppp exited {rc}"}
+        # A failed stop can mean the unit is already down, mid-teardown, or
+        # in a failed state — returning here could leave the box with no
+        # dial at all. Clear any failed state and still go through the
+        # wait/settle/start below (with its retry); only a failed START is
+        # reported as a failed renew.
+        stop_error = out.strip() or f"systemctl stop quota-wan-ppp exited {rc}"
+        run(["systemctl", "reset-failed", "quota-wan-ppp"])
     # pppd sends its PADT while shutting down; starting before it is gone
     # leaves the ISP holding the old session (a second, dead one).
     for _ in range(PPPD_EXIT_WAIT_S):
@@ -243,15 +248,17 @@ def restart_pppoe(interface: str = "ppp0",
         rc, out = run(["systemctl", "start", "quota-wan-ppp"])
     if rc != 0:
         return {"restarted": False, "state": "unknown", "stage": "service",
-                "detail": out.strip() or
+                "detail": out.strip() or stop_error or
                 f"systemctl start quota-wan-ppp exited {rc}"}
     code, out2 = run(["systemctl", "is-active", "quota-wan-ppp"])
     text = (out2 or "").strip().lower()
     state = text if text in ("active", "inactive") else "unknown"
-    return {"restarted": True, "state": state,
-            "detail": f"quota-wan-ppp restarted — the PPPoE session re-dialed "
-                      f"on {interface} (a fresh public IP if the ISP rotates "
-                      f"it per session)"}
+    detail = (f"quota-wan-ppp restarted — the PPPoE session re-dialed "
+              f"on {interface} (a fresh public IP if the ISP rotates "
+              f"it per session)")
+    if stop_error:
+        detail += f" (stopping first reported: {stop_error})"
+    return {"restarted": True, "state": state, "detail": detail}
 
 
 #: Seconds to wait for the old pppd to exit after ``systemctl stop``.

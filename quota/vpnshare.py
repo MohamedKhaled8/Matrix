@@ -96,6 +96,42 @@ class VpnShareStatus:
     message: str = ""
 
 
+#: Per-device/person VPN tag states shown in the dashboard (see
+#: :func:`route_state`). ``""`` means "show no tag" (share switched off).
+ROUTE_THROUGH = "through"      # share on, tunnel up, device rides the VPN
+ROUTE_EXEMPT = "exempt"        # share on, device/person skips the VPN
+ROUTE_DOWN = "down"            # share on but tunnel down: direct uplink
+ROUTE_OUTSIDE = "outside"      # share on, but outside the shared subnet
+
+
+def route_state(share_enabled: bool, tunnel_state: str, bypass: bool,
+                ip: str = "", client_subnet: str = "") -> str:
+    """Is this device going through the VPN right now? (dashboard tag)
+
+    * share switched off -> ``""`` (no tag at all);
+    * ``vpn_bypass`` (own flag or its person's) -> ``exempt``;
+    * a live IP outside the routed client subnet (e.g. the guest VLAN)
+      -> ``outside``: the policy rule only matches the client subnet;
+    * tunnel not up (no interface / error) -> ``down`` (traffic uses the
+      direct uplink, never blackholed);
+    * otherwise ``through``.
+    """
+    if not share_enabled:
+        return ""
+    if bypass:
+        return ROUTE_EXEMPT
+    if ip and client_subnet:
+        try:
+            if ipaddress.ip_address(ip) not in ipaddress.ip_network(
+                    client_subnet, strict=False):
+                return ROUTE_OUTSIDE
+        except ValueError:
+            pass
+    if tunnel_state != STATE_ON:
+        return ROUTE_DOWN
+    return ROUTE_THROUGH
+
+
 def _default_run_command(argv: list[str]) -> tuple[int, str]:
     import subprocess
     try:

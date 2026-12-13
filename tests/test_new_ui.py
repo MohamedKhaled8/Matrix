@@ -475,15 +475,17 @@ def test_clear_history_dialog_two_step_and_wired():
         assert key in en and key in ar, key
 
 
-def test_people_tags_for_unlimited_and_vpn_exempt():
-    """People page tags unlimited / VPN-exempt persons and devices, and a
-    person that has such a device inside; keys exist in both locales."""
+def test_people_tags_for_unlimited_and_vpn_state():
+    """People page tags unlimited persons/devices and shows the VPN state
+    (through / exempt / down / outside / mixed) from the server's per-device
+    vpn_route; keys exist in both locales."""
     en, ar = _keys("en"), _keys("ar")
-    for key in ("pp.tag.unl", "pp.tag.unl_dev", "pp.tag.vpn", "pp.tag.vpn_dev"):
+    for key in ("pp.tag.unl", "pp.tag.unl_dev", "pp.vpn.through", "pp.vpn.exempt",
+                "pp.vpn.down", "pp.vpn.outside", "pp.vpn.mixed"):
         assert key in en and key in ar, key
     page = (UI / "js" / "pages" / "people.js").read_text(encoding="utf-8")
-    for needle in ("u.exempt_quota", "x.bypass", "u.vpn_bypass",
-                   "x.vpn_bypass_effective", 'pp.tag.unl_dev', 'pp.tag.vpn_dev'):
+    for needle in ("u.exempt_quota", "x.bypass", "x.vpn_route", "userVpnChip",
+                   'pp.tag.unl_dev', '"pp.vpn." + state'):
         assert needle in page, needle
 
 

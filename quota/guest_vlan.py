@@ -209,6 +209,25 @@ class GuestVlan:
         code, _ = self.run(["nft", "list", "table", "inet", TABLE])
         return code == 0
 
+    def _guest_links(self) -> list[str]:
+        """Every ``qvlan<id>`` link on the box, ours or left over from an
+        earlier config. The ``qvlan`` name space is app-owned, so any such
+        link that is not the configured one is a leak waiting to happen."""
+        code, out = self.run(["ip", "-o", "link", "show"])
+        if code != 0:
+            return []
+        names = []
+        for line in out.splitlines():
+            m = re.match(r"\d+:\s+(qvlan\d+)(?:@\S+)?:", line)
+            if m:
+                names.append(m.group(1))
+        return names
+
+    def _del_link(self, ifn: str) -> bool:
+        """Delete a link; True only when it is really gone afterwards."""
+        code, _ = self.run(["ip", "link", "del", ifn])
+        return code == 0 or self._link_id(ifn) is None
+
     def _dnsmasq_active(self) -> bool:
         return self.run(["systemctl", "is-active", "--quiet", "dnsmasq"])[0] == 0
 
@@ -234,13 +253,30 @@ class GuestVlan:
             if not _IF_RE.match(parent or ""):
                 raise RuntimeError("the LAN interface is not known yet")
             if (key == self._applied and self._link_id(ifn) == cfg["vlan_id"]
-                    and self._table_present()):
+                    and self._table_present()
+                    and self._guest_links() == [ifn]):
                 return True
+            # Stale guest links first: an old qvlan<id> left up is not covered
+            # by the new ruleset, so it must go before anything else changes.
+            # If one cannot be deleted, stop here — the old table still
+            # isolates it and the next tick retries.
+            for stale in self._guest_links():
+                if stale != ifn and not self._del_link(stale):
+                    raise RuntimeError(f"cannot remove the old guest link {stale}")
             changed_dns = False
             cur = self._link_id(ifn)
             if cur is not None and cur != cfg["vlan_id"]:
-                self.run(["ip", "link", "del", ifn])
+                if not self._del_link(ifn):
+                    raise RuntimeError(f"cannot remove the old guest link {ifn}")
                 cur = None
+            # Firewall before the link comes up: the guest must never be up
+            # without its isolation. The rules match by interface name, so
+            # they can be installed before the link exists; a rejected
+            # ruleset leaves the previous table (and a down/absent link).
+            self.nft_path.write_text(nft_ruleset(cfg, web_port), encoding="utf-8")
+            code, out = self.run(["nft", "-f", str(self.nft_path)])
+            if code != 0:
+                raise RuntimeError(f"nft rejected the guest rules: {out.strip()}")
             if cur is None:
                 code, out = self.run(["ip", "link", "add", "link", parent, "name",
                                       ifn, "type", "vlan", "id", str(cfg["vlan_id"])])
@@ -252,12 +288,9 @@ class GuestVlan:
                                   f"{cfg['gateway_ip']}/{cfg['prefix']}", "dev", ifn])
             if code != 0:
                 raise RuntimeError(f"cannot address {ifn}: {out.strip()}")
-            self.run(["ip", "link", "set", ifn, "up"])
-            # firewall first: the guest must never be up without its isolation
-            self.nft_path.write_text(nft_ruleset(cfg, web_port), encoding="utf-8")
-            code, out = self.run(["nft", "-f", str(self.nft_path)])
+            code, out = self.run(["ip", "link", "set", ifn, "up"])
             if code != 0:
-                raise RuntimeError(f"nft rejected the guest rules: {out.strip()}")
+                raise RuntimeError(f"cannot bring {ifn} up: {out.strip()}")
             changed_dns |= self._write(self.dnsmasq_path, dnsmasq_fragment(cfg))
             if changed_dns:
                 self._restart_dnsmasq()
@@ -284,20 +317,25 @@ class GuestVlan:
             raise RuntimeError("dnsmasq did not start with the guest scope; rolled back")
 
     def remove(self, cfg: dict[str, Any] | None = None) -> bool:
-        """Remove the VLAN link, DHCP scope and firewall zone (idempotent)."""
+        """Remove every guest link, the DHCP scope and the firewall zone
+        (idempotent). Links go first and the table last: if a link cannot be
+        deleted, its isolation stays in place and the next tick retries —
+        never an addressed interface without its rules."""
         if self._clean:
             return True
         try:
-            vid = int((cfg or {}).get("vlan_id") or DEFAULTS["vlan_id"])
-            ifn = iface_name(vid)
+            links = self._guest_links()
             had_frag = self.dnsmasq_path.exists()
-            if (not had_frag and self._link_id(ifn) is None
+            if (not had_frag and not links
                     and not self._table_present() and not self._applied):
                 self._clean = True
                 return True
-            self.run(["nft", "delete", "table", "inet", TABLE])
-            if self._link_id(ifn) is not None:
-                self.run(["ip", "link", "del", ifn])
+            for ifn in links:
+                if not self._del_link(ifn):
+                    raise RuntimeError(f"cannot remove the guest link {ifn}")
+            code, out = self.run(["nft", "delete", "table", "inet", TABLE])
+            if code != 0 and self._table_present():
+                raise RuntimeError(f"cannot remove the guest firewall: {out.strip()}")
             if had_frag:
                 self.dnsmasq_path.unlink()
                 self.run(["systemctl", "restart", "dnsmasq"])
@@ -306,6 +344,7 @@ class GuestVlan:
             self.last_error = ""
             return True
         except Exception as exc:  # noqa: BLE001
+            self._clean = False
             self.last_error = str(exc)
             log.error("guest VLAN removal failed: %s", exc)
             return False

@@ -65,8 +65,14 @@ def _active_link(path: Path) -> int | None:
         return None
     if _read_int(path / "carrier") != 1:
         return None
+    # carrier is the proof of a live cable. operstate is "unknown" on many
+    # virtual NICs (VMware/VirtualBox/virtio) and some drivers even with a
+    # working link; 0.6.0 chose the card by carrier only, and requiring "up"
+    # made those boxes find "no active wired LAN interface" (issue #124: the
+    # switch back to LAN failed). Only an explicit down state rules it out.
     try:
-        if path.joinpath("operstate").read_text(encoding="ascii").strip() != "up":
+        if path.joinpath("operstate").read_text(encoding="ascii").strip() not in (
+                "up", "unknown"):
             return None
     except OSError:
         return None
@@ -164,18 +170,28 @@ def resolve_lan(request: LanRequest, *, run: RunCommand,
         entries = list(sysfs_net.iterdir())
     except OSError as exc:
         raise LanResolutionError(f"cannot enumerate wired interfaces: {exc}") from exc
+    wan_candidate: _Candidate | None = None
     for entry in entries:
         name = entry.name
         if (not _valid_name(name) or name == "lo"
-                or name.startswith(_EXCLUDED_PREFIXES)
-                or name == request.wan_interface):
+                or name.startswith(_EXCLUDED_PREFIXES)):
             continue
         if (entry / "wireless").exists():
             continue
         ifindex = _active_link(entry)
         if ifindex is not None:
-            candidates.append(_Candidate(name, ifindex,
-                                         frozenset(addresses.get(name, set()))))
+            candidate = _Candidate(name, ifindex,
+                                   frozenset(addresses.get(name, set())))
+            if name == request.wan_interface:
+                wan_candidate = candidate
+            else:
+                candidates.append(candidate)
+    if not candidates and wan_candidate is not None:
+        # Single-NIC WAN: the PPPoE card IS the LAN card. A saved WAN card equal
+        # to the only wired card must not leave "no LAN card" (that blocked the
+        # switch back to LAN).
+        return LanSelection(wan_candidate.name, wan_candidate.ifindex,
+                            "single-nic-wan")
     if not candidates:
         log.warning("LAN interface discovery found no wired link with carrier")
         raise LanResolutionError("no active wired LAN interface with carrier was found")
@@ -210,6 +226,11 @@ def resolve_lan(request: LanRequest, *, run: RunCommand,
 
     if len(remaining) == 1:
         return _selection(remaining, "only-active-wired-interface")
+    # Still a tie: the card the app last applied (the configured LAN card)
+    # wins over failing the switch, as long as it is one of the live links.
+    last = [item for item in remaining if item.name == request.last_applied]
+    if len(last) == 1:
+        return _selection(last, "last-applied")
     return _selection(remaining, "ambiguous-evidence")
 
 

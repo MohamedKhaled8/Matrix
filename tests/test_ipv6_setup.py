@@ -160,6 +160,22 @@ def test_box_dns_fix_uses_nmcli_and_is_idempotent(tmp_path):
     assert not [c for c in run2.calls if c[0] == "nmcli"]
 
 
+def test_box_dns_fix_profile_name_with_colon(tmp_path):
+    """nmcli -t escapes ':' in profile names unless --escape no is passed;
+    the escaped name then targets a nonexistent profile in `con mod`
+    (issue #128). With --escape no the name is literal and DEVICE is split
+    off from the right."""
+    rc = tmp_path / "resolv.conf"
+    rc.write_text("nameserver fd00:da7a:2::1\n")
+    run = ScriptRun({"resolvectl": (1, ""), "nmcli": (0, "Wired: 1:eth0\nlo:lo\n")})
+    assert ensure_box_ignores_ula_dns(prefix=PREFIX, iface="eth0", run=run,
+                                      resolv_path=rc) is True
+    cmds = [c for c in run.calls if c[0] == "nmcli"]
+    show = [c for c in cmds if "show" in c]
+    assert show and "--escape" in show[0] and "no" in show[0]
+    assert ["nmcli", "con", "mod", "Wired: 1", "ipv6.ignore-auto-dns", "yes"] in cmds
+
+
 def test_empty_resolver_gets_the_upstream_dns(tmp_path):
     """The reported case: resolv.conf has no nameserver at all, so the VPN client
     on the box queries ::1 and is refused. The upstream DNS is set via nmcli."""
