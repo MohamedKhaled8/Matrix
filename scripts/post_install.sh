@@ -26,6 +26,12 @@ if [ -n "${1:-}" ]; then
     echo "$1" > "$APP_DIR/.install-kind" 2>/dev/null || true
 fi
 
+# The one emergency command (also usable from the box's own keyboard): netrex-rescue
+if [ -f "$APP_DIR/scripts/netrex-rescue.sh" ]; then
+    chmod +x "$APP_DIR/scripts/netrex-rescue.sh" 2>/dev/null || true
+    ln -sf "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue 2>/dev/null || true
+fi
+
 # --- update safety net ---------------------------------------------------------
 # On an UPGRADE (a configured gateway already exists) save the network + config
 # state before anything below changes it, and arm the guard: after the new
