@@ -53,7 +53,7 @@ export default {
   "vpn.routing.note.shareoff": "VPN share is off — traffic goes direct even for devices set to Via VPN.",
   "vpn.route_all": "Route all", "vpn.direct_all": "Direct all", "vpn.tab.users": "People", "vpn.tab.devices": "Devices",
   "vpn.search": "Search name or MAC…", "vpn.via_vpn": "Via VPN", "vpn.direct": "Direct",
-  "vpn.nodes": "VPN nodes", "vpn.add": "Add node", "vpn.nonodes": "No nodes yet. Add one by pasting a link.",
+  "vpn.loaderr": "Could not load the list from the server.", "vpn.retry": "Retry", "vpn.nodes": "VPN nodes", "vpn.add": "Add node", "vpn.nonodes": "No nodes yet. Add one by pasting a link.",
   "vpn.insecure": "Allow insecure TLS", "vpn.insecure.d": "Skip certificate checks. Only for servers you trust.",
   "vpn.ping": "Test", "vpn.timeout": "Timeout", "vpn.edit": "Edit", "vpn.delete": "Delete",
   "vpn.logs": "Core logs", "vpn.nologs": "(no VPN core logs yet)", "vpn.refresh": "Refresh",

@@ -11,6 +11,9 @@ match it. Release notes are composed from a version's section below.)_
 ### Changed
 - The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
 
+### Fixed
+- The VPN page no longer says "No nodes yet" (or an empty routing list) when the list simply has not loaded yet, for example right after an update or restart. It shows a loading placeholder, or a clear error with a Retry button, and keeps trying by itself. Your saved VPN profiles were never deleted.
+
 ## [0.6.6] — 2026-12-13
 
 > **⚠️ تحذير / WARNING — 0.6.5**
