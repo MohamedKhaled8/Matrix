@@ -22,6 +22,8 @@ match it. Release notes are composed from a version's section below.)_
 - **Loading spinners and the side menu flickered** as if the page reloaded every few seconds.
 - **PPPoE reconnects more reliably** after a restart of the box: the dial is stopped cleanly before it is started again.
 - **`netrex-rescue lan` works even after `netrex-rescue full` went back to an older version.** Before, the command could disappear or fail in that case.
+- **Backup line health check is stricter.** A reply only counts when it is a real DNS answer to the question Netrex asked (matching id, no error). A login page or router answering with an error, or a stray packet, no longer makes a dead line look healthy. The check id is random now.
+- **The backup line card now says plainly that it is IPv4 only and that UPnP/port forwards do not follow the backup line.**
 
 ## [0.6.6] — 2026-12-13
 
