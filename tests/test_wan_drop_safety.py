@@ -330,3 +330,16 @@ def test_wrong_password_is_auth_failed_even_after_several_redials():
                        "Modem hangup\nConnection terminated.\n"
                        "Modem hangup\nConnection terminated.\n")
     assert diagnose_pppoe(False, "", False, ok_then_hangups)["code"] == "flapping"
+
+
+def test_a_line_outage_is_no_server_even_with_old_isp_hangups_in_the_log():
+    """Lab: two ISP drops earlier on, then the line dies. The newest event is a
+    discovery nobody answers: say so, not 'another device dials your account'."""
+    from quota.topology import diagnose_pppoe
+    old = ("Modem hangup\nConnection terminated.\n") * 3
+    new = ("Send PPPOE Discovery V1T1 PADI\nTimeout waiting for PADO packets\n"
+           "Unable to complete PPPoE Discovery\n")
+    d = diagnose_pppoe(False, "", False, old + new)
+    assert (d["stage"], d["code"]) == ("link", "no-server")
+    # but hang-ups AFTER the last unanswered discovery are still flapping
+    assert diagnose_pppoe(False, "", False, new + old)["code"] == "flapping"
