@@ -127,6 +127,8 @@ export default {
   "feed.attack": "نشاط مشبوه على اللوحة",
   "feed.attack.sub": "محاولة دخول فاشلة أو حجب جدار حماية من آخر مرة اطّلعت فيها",
   "feed.ack": "تم الاطلاع",
+  "feed.open": "افتح",
+  "feed.open.people": "إدارة الجهاز",
   "feed.allclear": "كله تمام",
   "feed.allclear.sub": "مفيش حاجة محتاجة انتباهك دلوقتي.",
   "pp.f.all": "الكل",
