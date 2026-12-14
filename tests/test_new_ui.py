@@ -654,6 +654,38 @@ def test_wan_status_message_priorities():
     assert out[1].endswith("true")  # a down line always says what to do
 
 
+def test_rebuild_keeps_open_panels_scroll_and_focus():
+    """Live snapshots rebuild the page; <details> the person opened (Automatic renewal, Details and help...)
+    must not snap shut. The page shell and the drawer both carry that state across the rebuild."""
+    import shutil
+    import subprocess
+
+    main = (UI / "js" / "main.js").read_text(encoding="utf-8")
+    assert "captureUi(" in main and "restoreUi(" in main
+    assert "uiState.js" in main
+    drawer = (UI / "js" / "components" / "drawer.js").read_text(encoding="utf-8")
+    assert "captureUi(" in drawer and "restoreUi(" in drawer
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    res = subprocess.run(
+        ["node", "--test", str(UI / "js" / "core" / "uiState.test.mjs")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_internet_card_sections_are_frames_not_collapsibles():
+    """'Automatic renewal' and 'Details and help' are always-visible frames: nothing to open, nothing to lose
+    on the 5 s refresh."""
+    src = (UI / "js" / "pages" / "internetWan.js").read_text(encoding="utf-8")
+    assert src.count('h("section", { class: "frame" }') == 2
+    for key in ("i.auto", "ln.details"):
+        assert f'h("h4", {{ class: "frame-t" }}, t("{key}"))' in src
+    assert 'h("summary", { class: "sub" }, t("i.auto"))' not in src
+    assert 'h("summary", { class: "sub" }, t("ln.details"))' not in src
+    assert ".frame{" in (UI / "css" / "components.css").read_text(encoding="utf-8")
+
+
 def test_vpn_list_never_claims_empty_before_the_server_answered():
     """A failed/pending /api/vpn/nodes (e.g. while the service restarts after an
     update) must show loading / error+retry, never "No nodes yet"; a later failure

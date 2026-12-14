@@ -1,5 +1,6 @@
 import { h, icon } from "../core/dom.js";
 import { t } from "../core/i18n.js";
+import { captureUi, restoreUi } from "../core/uiState.js";
 let current = null, builder = null;
 export function closeDrawer() { if (current) { current.remove(); current = null; document.removeEventListener("keydown", onKey); } }
 function onKey(e) { if (e.key === "Escape") closeDrawer(); }
@@ -14,13 +15,14 @@ export function openDrawer(build) {
 }
 function fill() {
   const v = builder(); const p = current._panel;
-  const body = p.querySelector(".dr-body"), top = body ? body.scrollTop : 0;
+  const body = p.querySelector(".dr-body"), top = body ? body.scrollTop : 0, keep = body ? captureUi(p) : null;
   p.replaceChildren(...[
     h("header", { class: "dr-h" }, h("span", { class: "d-ic" }, icon(v.icon || "people", 20)),
       h("div", { class: "grow" }, h("h2", {}, v.title), h("span", {}, v.sub || "")),
       h("button", { class: "icon-btn", "aria-label": t("common.close"), onclick: closeDrawer }, icon("x"))),
     h("div", { class: "dr-body" }, v.body), v.footer && v.footer.length ? h("footer", { class: "dr-f" }, v.footer) : null].filter(Boolean));
   const nb = p.querySelector(".dr-body"); if (nb) nb.scrollTop = top;
+  restoreUi(p, keep);
 }
 // True when the person has changed anything in the drawer that is not saved yet (text, number, checkbox,
 // radio, or a <select> pick). A live snapshot must never rebuild the drawer over that.

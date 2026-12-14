@@ -249,6 +249,9 @@ textarea.input{height:auto;min-height:120px;padding:10px 12px;resize:vertical;fo
 .route-row:hover{background:var(--surface-2)}.route-row .grow{flex:1;min-width:0}
 .route-row .name{font-weight:600}.route-row .sub{font-size:12px;color:var(--text-3)}
 .scroll{max-height:380px;overflow:auto}
+.frame{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;background:var(--surface-2)}
+.frame-t{margin:0 0 8px;font-size:13.5px;font-weight:600}
+.frame>.sub:first-of-type{margin-top:0}
 .setting{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 0;margin-top:14px;border-top:1px solid var(--line)}
 .setting .t{font-weight:600;font-size:13.5px}.setting .d{font-size:12px;color:var(--text-3)}
 .terminal{background:#05070b;color:#9aa6bd;border:1px solid var(--line);border-radius:14px;padding:14px;height:260px;overflow:auto;font:12px/1.65 var(--mono);direction:ltr;text-align:left}
