@@ -47,6 +47,12 @@ CHAP_BAK=/etc/ppp/chap-secrets.qtest.bak
 PAP_BAK=/etc/ppp/pap-secrets.qtest.bak
 HAD_CHAP=0
 HAD_PAP=0
+# Set only once this run is about to overwrite the secrets. The early returns
+# above that point (the box's own dial is running: "reused" / "still-dialing")
+# fire the EXIT trap too, and without this guard it deleted the REAL
+# chap-secrets/pap-secrets of the live dial: the next redial (any ISP drop or
+# reboot) then failed authentication until WAN was applied again.
+SECRETS_TOUCHED=0
 TEST_PID=""
 HAD_ROUTES=""
 
@@ -58,15 +64,17 @@ cleanup() {
         ip route del 1.1.1.1/32 dev ppp200 2>/dev/null || true
     fi
     ip link del ppp200 2>/dev/null || true
-    if [ "$HAD_CHAP" = 1 ]; then
-        mv -f "$CHAP_BAK" /etc/ppp/chap-secrets 2>/dev/null || true
-    else
-        rm -f /etc/ppp/chap-secrets
-    fi
-    if [ "$HAD_PAP" = 1 ]; then
-        mv -f "$PAP_BAK" /etc/ppp/pap-secrets 2>/dev/null || true
-    else
-        rm -f /etc/ppp/pap-secrets
+    if [ "$SECRETS_TOUCHED" = 1 ]; then
+        if [ "$HAD_CHAP" = 1 ]; then
+            mv -f "$CHAP_BAK" /etc/ppp/chap-secrets 2>/dev/null || true
+        else
+            rm -f /etc/ppp/chap-secrets
+        fi
+        if [ "$HAD_PAP" = 1 ]; then
+            mv -f "$PAP_BAK" /etc/ppp/pap-secrets 2>/dev/null || true
+        else
+            rm -f /etc/ppp/pap-secrets
+        fi
     fi
     rm -f "$PEER_FILE"
     rm -f "$LOG_FILE"
@@ -112,6 +120,7 @@ if [ "$BOX_DIALING" = 1 ]; then
 fi
 
 # --- back up the real secrets so the test can never leak them ---------------
+SECRETS_TOUCHED=1
 [ -f /etc/ppp/chap-secrets ] && cp -a /etc/ppp/chap-secrets "$CHAP_BAK" && HAD_CHAP=1
 [ -f /etc/ppp/pap-secrets ]  && cp -a /etc/ppp/pap-secrets  "$PAP_BAK"  && HAD_PAP=1
 
@@ -188,16 +197,20 @@ if echo "$LOG_TEXT" | grep -qi "Timeout waiting for PADO" ||
    { echo "$LOG_TEXT" | grep -qi "PPPOE Discovery" && ! echo "$LOG_TEXT" | grep -qi "PPP session is"; }; then
     echo "RESULT=no-pppoe-server"
     echo "DETAIL=no PPPoE server answered on $PPP_IF — the box is sending PPPoE discovery but nothing replies. Check: (1) the router's DSL line is actually synced (no sync = no PPPoE), (2) the router is set to bridge/modem mode (a routed/NAT router does NOT pass PPPoE discovery), (3) right after an aborted session some ISPs ignore new discovery for ~a minute — wait and retry"
-elif echo "$LOG_TEXT" | grep -qi "Authentication failed"; then
-    echo "RESULT=auth-failed"
-    echo "DETAIL=the ISP rejected the PPPoE user/password — double-check the credentials from your ISP"
 elif echo "$LOG_TEXT" | grep -qi "concurr\|already.*session\|session.*already"; then
+    # (Checked BEFORE the generic auth failure: pppd logs this refusal as
+    # "PAP authentication failed" + "Remote message: Reject by concurrency
+    # control", so the auth branch used to swallow it and tell the user their
+    # correct password was wrong.)
     # The peer's PAP AuthNak says the SAME username already holds a session.
     # On metered Egyptian lines (ETIS/We) that is almost always the box's own
     # live ppp0 — the throwaway test dial reuses the saved creds and the ISP's
     # concurrency control refuses a SECOND session. Not a line/creds failure.
     echo "RESULT=concurrent-session"
     echo "DETAIL=the ISP rejected the test dial: 'Reject by concurrency control' — the same PPPoE username already holds a live session (almost always the box's own ppp0). ETIS/We allow only ONE session per username, so a second throwaway dial is refused. If ppp0 is up and devices have internet, this is a FALSE ALARM: the line and credentials are fine, nothing to fix. If ppp0 is NOT up, check the router isn't still dialing PPPoE itself (it must be bridged, not routed/NAT)."
+elif echo "$LOG_TEXT" | grep -qi "Authentication failed"; then
+    echo "RESULT=auth-failed"
+    echo "DETAIL=the ISP rejected the PPPoE user/password — double-check the credentials from your ISP"
 elif echo "$LOG_TEXT" | grep -qi "peer refused to authenticate"; then
     echo "RESULT=link-down"
     echo "DETAIL=pppd required the peer to authenticate and the peer refused — the peer file is missing 'noauth'; re-sync the scripts (this build should already have it)"
