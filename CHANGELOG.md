@@ -8,11 +8,14 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
-Changed:
+### Changed
+- The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
 - **Every Internet-page error now says what to do on YOUR machine.** Netrex detects whether it runs on a real computer or inside VMware, VirtualBox, Hyper-V or another virtual machine, and whether its network card is Wi-Fi. When PPPoE gets no answer, when a LAN/WAN switch fails, or when the network card is missing, the message gives the steps for that setup: for VMware, which setting to change (Virtual Network Editor, bridge to the named card and never "Automatic", adapter Connected), and that PPPoE never works through a Wi-Fi bridge; for a real computer, the cable, the port light and the router's bridge mode. A failed switch shows one plain reason; the technical line is still there under "Details".
 - **In LAN mode, "no internet" now tells two problems apart:** the router has no internet, or the gateway cannot reach the router at all (unplugged cable, wrong card, or a virtual machine bridged to the wrong adapter).
 
-Fixed:
+### Fixed
+- The VPN page no longer says "No nodes yet" (or an empty routing list) when the list simply has not loaded yet, for example right after an update or restart. It shows a loading placeholder, or a clear error with a Retry button, and keeps trying by itself. Your saved VPN profiles were never deleted.
+- Collapsible sections (such as “Automatic renewal” and “Details and help”) no longer close by themselves a few seconds after you open them. The dashboard also keeps the scroll position of inner lists and the focused control when it refreshes.
 - **Switching between LAN and WAN mode sometimes failed for no reason** with "interface ... does not carry 192.168.2.1". The check itself was unreliable; the card was fine.
 - **The PPPoE test showed nothing** (no success, no failure) when the form had unsaved changes, which is always the case right after turning WAN mode on. The result now always shows.
 - **Loading spinners and the side menu flickered** as if the page reloaded every few seconds.

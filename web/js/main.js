@@ -25,6 +25,7 @@ import insightsPage from "./pages/insights.js";
 import sharePage from "./pages/share.js";
 import schedulePage from "./pages/schedule.js";
 import migrationPage from "./pages/migration.js";
+import { captureUi, restoreUi } from "./core/uiState.js";
 
 const ROUTES = [
   { id: "overview", icon: "overview", group: "nav.main", page: overview },
@@ -154,7 +155,7 @@ function sidebar(s) {
 
 async function logout() { try { await api.post("/api/logout"); } catch { /* ignore */ } if (stopLive) stopLive(); stopLive = null; store.set({ authed: false, dashboard: null, live: false }); }
 
-let lastRoute = null;
+let lastRoute = null, lastDrawn = null, fullDraw = false;   // fullDraw: language/theme switch, nothing to carry over
 function renderShell() {
   const s = store.get();
   const route = ROUTES.find((r) => r.id === s.route);
@@ -166,7 +167,8 @@ function renderShell() {
   const sub = route.id === "people" ? (du ? `${num(du.users.filter((u) => !u.protected).length, 0)} ${t("sub.people")}` : "") : t(({ overview: "sub.overview", system: "sub.system", vpn: "sub.vpn", quota: "sub.quota", network: "sub.network", internet: "sub.internet", security: "sub.security", insights: "sub.insights", share: "sub.share", migration: "sub.migration" })[route.id] || "");
   const setLangTo = (l) => { setPref("lang", l); rerender(true); };
   const root = document.getElementById("root");
-  const keep = captureScroll(root), oldSide = root.querySelector(".side");
+  const keep = root.firstChild && lastDrawn === s.route && !fullDraw ? captureUi(root) : null, oldSide = root.querySelector(".side");
+  lastDrawn = s.route; fullDraw = false;
   const shell = h("div", { class: "shell" + (s.navOpen ? " nav-open" : "") + (getPrefs().rail ? " rail" : "") },
     sidebar(s), h("div", { class: "nav-scrim", onclick: () => store.set({ navOpen: false }) }),
     h("main", { class: "main", id: "content" },
@@ -185,21 +187,9 @@ function renderShell() {
   const newSide = shell.querySelector(".side");
   if (oldSide && newSide && oldSide.outerHTML === newSide.outerHTML) newSide.replaceWith(oldSide);
   mount(root, shell);
-  restoreScroll(root, keep);
+  restoreUi(root, keep);
 }
-// Inner scroll areas (sidebar, logs, lists) are rebuilt on every redraw and would jump back to the top; remember
-// where each one was (by its position among the scrollable elements of the same class) and put it back.
-const SCROLLERS = ".side, .dr-body, .live-body, pre.logs, pre.wan-msg, .table-wrap, .scroll";
-function captureScroll(root) {
-  const out = new Map();
-  root.querySelectorAll(SCROLLERS).forEach((el, i) => { if (el.scrollTop || el.scrollLeft) out.set(el.className + "#" + i, [el.scrollTop, el.scrollLeft]); });
-  return out;
-}
-function restoreScroll(root, keep) {
-  if (!keep.size) return;
-  root.querySelectorAll(SCROLLERS).forEach((el, i) => { const v = keep.get(el.className + "#" + i); if (v && (el.scrollTop !== v[0] || el.scrollLeft !== v[1])) { el.scrollTop = v[0]; el.scrollLeft = v[1]; } });
-}
-function rerender(full) { if (full) { setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
+function rerender(full) { if (full) { fullDraw = true; setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
 
 let hiddenDirty = false;
 document.addEventListener("visibilitychange", () => { if (!document.hidden && hiddenDirty && store.get().authed) { hiddenDirty = false; drawChanged(null, store.get()); } });

@@ -1,10 +1,24 @@
 // VPN data layer: one cache + the exact endpoints the classic dashboard uses.
 import { api } from "./api.js";
-export const vpn = { status: null, nodes: [], routing: { users: [], devices: [] }, settings: { allow_insecure: false }, logs: [], loaded: false, loading: false };
+// nodesOk / routingOk are true only once the server has really answered; "no nodes"
+// is shown only then (a failed or pending request is never an empty list).
+export const vpn = { status: null, nodes: [], routing: { users: [], devices: [] }, settings: { allow_insecure: false }, logs: [], loaded: false, loading: false, nodesOk: false, routingOk: false, nodesErr: "", routingErr: "" };
 
 export const loadStatus = async () => { vpn.status = await api.get("/api/vpn/status"); };
-export const loadNodes = async () => { vpn.nodes = await api.get("/api/vpn/nodes"); };
-export const loadRouting = async () => { vpn.routing = await api.get("/api/vpn/routing"); };
+export const loadNodes = async () => {
+  try {
+    const r = await api.get("/api/vpn/nodes");
+    if (!Array.isArray(r)) throw new Error("bad response");
+    vpn.nodes = r; vpn.nodesOk = true; vpn.nodesErr = "";
+  } catch (e) { vpn.nodesErr = String(e.message || e) || "error"; throw e; } // keep the last good list
+};
+export const loadRouting = async () => {
+  try {
+    const r = await api.get("/api/vpn/routing");
+    if (!r || typeof r !== "object") throw new Error("bad response");
+    vpn.routing = r; vpn.routingOk = true; vpn.routingErr = "";
+  } catch (e) { vpn.routingErr = String(e.message || e) || "error"; throw e; }
+};
 export const loadSettings = async () => { vpn.settings = await api.get("/api/vpn/settings"); };
 export const loadLogs = async () => { vpn.logs = (await api.get("/api/vpn/logs?limit=300")).logs || []; };
 

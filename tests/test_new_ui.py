@@ -685,3 +685,57 @@ def test_wan_status_message_priorities():
     assert af("pppd not found: install the 'ppp' package").startswith("ln.af.noppp|ln.todo.applyfail|")
     assert af("change the default admin password before enabling Strong WAN mode").startswith("ln.af.password|")
     assert af("weird").endswith("|weird")
+
+
+
+def test_rebuild_keeps_open_panels_scroll_and_focus():
+    """Live snapshots rebuild the page; <details> the person opened (Automatic renewal, Details and help...)
+    must not snap shut. The page shell and the drawer both carry that state across the rebuild."""
+    import shutil
+    import subprocess
+
+    main = (UI / "js" / "main.js").read_text(encoding="utf-8")
+    assert "captureUi(" in main and "restoreUi(" in main
+    assert "uiState.js" in main
+    drawer = (UI / "js" / "components" / "drawer.js").read_text(encoding="utf-8")
+    assert "captureUi(" in drawer and "restoreUi(" in drawer
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    res = subprocess.run(
+        ["node", "--test", str(UI / "js" / "core" / "uiState.test.mjs")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_internet_card_sections_are_frames_not_collapsibles():
+    """'Automatic renewal' and 'Details and help' are always-visible frames: nothing to open, nothing to lose
+    on the 5 s refresh."""
+    src = (UI / "js" / "pages" / "internetWan.js").read_text(encoding="utf-8")
+    assert src.count('h("section", { class: "frame" }') == 2
+    for key in ("i.auto", "ln.details"):
+        assert f'h("h4", {{ class: "frame-t" }}, t("{key}"))' in src
+    assert 'h("summary", { class: "sub" }, t("i.auto"))' not in src
+    assert 'h("summary", { class: "sub" }, t("ln.details"))' not in src
+    assert ".frame{" in (UI / "css" / "components.css").read_text(encoding="utf-8")
+
+
+def test_vpn_list_never_claims_empty_before_the_server_answered():
+    """A failed/pending /api/vpn/nodes (e.g. while the service restarts after an
+    update) must show loading / error+retry, never "No nodes yet"; a later failure
+    keeps the last good list."""
+    import json
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    probe = Path(__file__).parent / "js" / "vpn_load_probe.mjs"
+    out = subprocess.run([node, str(probe), str(ROOT)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    a, b, c = [json.loads(x) for x in out.stdout.strip().splitlines()]
+    assert a["ok"] is False and a["n"] == 0 and a["err"] and a["loaded"] is True
+    assert b == {"ok": True, "n": 1, "err": "", "loaded": True}
+    assert c["ok"] is True and c["n"] == 1 and c["err"]
+    page = (UI / "js" / "pages" / "vpn.js").read_text(encoding="utf-8")
+    assert "vpn.nodesOk" in page and "vpn.routingOk" in page
