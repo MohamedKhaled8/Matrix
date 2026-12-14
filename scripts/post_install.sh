@@ -29,7 +29,12 @@ fi
 # The one emergency command (also usable from the box's own keyboard): netrex-rescue
 if [ -f "$APP_DIR/scripts/netrex-rescue.sh" ]; then
     chmod +x "$APP_DIR/scripts/netrex-rescue.sh" 2>/dev/null || true
-    ln -sf "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue 2>/dev/null || true
+    # A real copy, not a symlink into $APP_DIR: `netrex-rescue restore` puts back
+    # the code of the previous version, and a version without this script took
+    # the command with it ("netrex-rescue: command not found" on a live box,
+    # right when the box had no internet).
+    rm -f /usr/local/sbin/netrex-rescue 2>/dev/null || true
+    install -m 755 "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue 2>/dev/null || true
 fi
 
 # --- update safety net ---------------------------------------------------------

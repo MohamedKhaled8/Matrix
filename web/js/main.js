@@ -166,10 +166,10 @@ function renderShell() {
   const du = s.dashboard;
   const sub = route.id === "people" ? (du ? `${num(du.users.filter((u) => !u.protected).length, 0)} ${t("sub.people")}` : "") : t(({ overview: "sub.overview", system: "sub.system", vpn: "sub.vpn", quota: "sub.quota", network: "sub.network", internet: "sub.internet", security: "sub.security", insights: "sub.insights", share: "sub.share", migration: "sub.migration" })[route.id] || "");
   const setLangTo = (l) => { setPref("lang", l); rerender(true); };
-  const rootEl = document.getElementById("root");
-  const keep = rootEl.firstChild && lastDrawn === s.route && !fullDraw ? captureUi(rootEl) : null;
+  const root = document.getElementById("root");
+  const keep = root.firstChild && lastDrawn === s.route && !fullDraw ? captureUi(root) : null, oldSide = root.querySelector(".side");
   lastDrawn = s.route; fullDraw = false;
-  mount(rootEl, h("div", { class: "shell" + (s.navOpen ? " nav-open" : "") + (getPrefs().rail ? " rail" : "") },
+  const shell = h("div", { class: "shell" + (s.navOpen ? " nav-open" : "") + (getPrefs().rail ? " rail" : "") },
     sidebar(s), h("div", { class: "nav-scrim", onclick: () => store.set({ navOpen: false }) }),
     h("main", { class: "main", id: "content" },
       h("header", { class: "top" },
@@ -181,8 +181,13 @@ function renderShell() {
             h("button", { type: "button", class: lang === "en" ? "on" : "", "aria-pressed": String(lang === "en"), onclick: () => setLangTo("en") }, "EN")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), title: t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), "aria-pressed": String(!privacyHidden()), onclick: () => { setPrivacyHidden(!privacyHidden()); rerender(); } }, icon(privacyHidden() ? "eyeoff" : "eye")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t("common.theme"), title: t("common.theme"), onclick: () => { setPref("theme", dark ? "light" : "dark"); rerender(true); } }, icon(dark ? "sun" : "moon")))),
-      updateBanner(ctx), page)));
-  restoreUi(rootEl, keep);
+      updateBanner(ctx), page));
+  // The sidebar is the same on almost every redraw (live snapshots arrive every few seconds): keep the node that
+  // is already on screen, so its scrollbar and scroll position do not flicker / jump back to the top.
+  const newSide = shell.querySelector(".side");
+  if (oldSide && newSide && oldSide.outerHTML === newSide.outerHTML) newSide.replaceWith(oldSide);
+  mount(root, shell);
+  restoreUi(root, keep);
 }
 function rerender(full) { if (full) { fullDraw = true; setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
 

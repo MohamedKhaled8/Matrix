@@ -1,4 +1,4 @@
-import { h, icon } from "../core/dom.js";
+import { h, icon, syncLoops } from "../core/dom.js";
 import { t } from "../core/i18n.js";
 import { captureUi, restoreUi } from "../core/uiState.js";
 let current = null, builder = null;
@@ -22,6 +22,7 @@ function fill() {
       h("button", { class: "icon-btn", "aria-label": t("common.close"), onclick: closeDrawer }, icon("x"))),
     h("div", { class: "dr-body" }, v.body), v.footer && v.footer.length ? h("footer", { class: "dr-f" }, v.footer) : null].filter(Boolean));
   const nb = p.querySelector(".dr-body"); if (nb) nb.scrollTop = top;
+  syncLoops(p);
   restoreUi(p, keep);
 }
 // True when the person has changed anything in the drawer that is not saved yet (text, number, checkbox,

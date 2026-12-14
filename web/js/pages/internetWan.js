@@ -39,13 +39,14 @@ async function repairLan(ctx) {
   } finally { s.repairing = false; ctx.touch(); }
 }
 
-function verdict(r) {
+function verdict(r, pf) {
   const raw = (r && r.script_output) || "";
   if (r && r.ok) return { ok: true, raw, text: `${t("wan.t.ok")}${r.local_ip ? `  ${iso(r.local_ip)}` : ""}\n${t("wan.t.net")}: ${r.internet ? t("wan.yes") : t("wan.no")}${r.code === "reused" ? "\n" + t("wan.t.reused") : ""}${r.internet ? "" : "\n→ " + t("wan.t.nonet")}` };
   const st = (r && r.status) || "error";
   const known = r && r.code === "still-dialing" ? "still-dialing" : ["no-pppoe-server", "auth-failed", "concurrent-session", "link-down", "error"].includes(st) ? st : "error";
   const lead = known === "concurrent-session" ? t("wan.t.second") : t("wan.t.fail");
-  return { ok: known === "concurrent-session" ? null : false, raw, text: `${lead}\n→ ${t("wan.fix." + known)}` };
+  const extra = ["no-pppoe-server", "still-dialing"].includes(known) ? "\n→ " + pfHint("pppoe", pf) : "";
+  return { ok: known === "concurrent-session" ? null : false, raw, text: `${lead}\n→ ${t("wan.fix." + known)}${extra}` };
 }
 
 // Live progress of an apply: real steps read from /api/wan, never a timer pretending to know.
@@ -57,6 +58,28 @@ export function progressPhase(target, w, reachable) {
   if (w.internet !== true) return w.ppp_ip ? "net" : "ip";
   return "done";
 }
+// Advice that fits THIS machine: the same failure means "check the cable" on a PC, but "VMware's virtual network
+// card is bridged to the wrong host card / to Wi-Fi" inside a VM (a live box: an hour of "check the router's lights"
+// while the router was fine and VMware's "Bridged (Automatic)" had picked the wrong card). pf = /api/wan .platform.
+export function pfVariant(kind, pf) {
+  const fam = (pf && pf.family) || "pc";
+  if (["vmware", "virtualbox", "hyperv", "vm"].includes(fam)) return fam;
+  if (kind === "pppoe" && pf && pf.wan_card_wireless) return "pc.wifi";
+  if (kind === "norouter" && pf && pf.wireless) return "pc.wifi";
+  return "pc";
+}
+export const pfHint = (kind, pf) => t("pf." + kind + "." + pfVariant(kind, pf));
+// A failed switch: the applier's last line is for support, not for people. Map it to one plain reason + what to do.
+export function applyKind(text) {
+  const x = String(text || "");
+  if (/default route|router.*(reachable|not answer)|is the router reachable/i.test(x)) return "norouter";
+  if (/does not carry|is down or its identity changed|re-detect LAN|LAN interface|no injected LAN|not set \(the app passes it\)/i.test(x)) return "nocard";
+  if (/pppd not found|install the 'ppp' package/i.test(x)) return "noppp";
+  if (/dnsmasq|DHCP/i.test(x)) return "dhcp";
+  if (/password|admin password|default password/i.test(x)) return "password";
+  return "other";
+}
+const PF_KIND = { norouter: "norouter", nocard: "nocard" };
 let progToken = 0;
 async function track(ctx, target) {
   const token = ++progToken, t0 = Date.now();
@@ -76,12 +99,30 @@ async function track(ctx, target) {
   if (token === progToken) { s.prog = { target, phase: s.prog ? s.prog.phase : "restart", fail: "wan.p.timeout" }; ctx.touch(); }
 }
 const spin = () => h("span", { class: "spin", "aria-hidden": "true" });
+// WAN mode needs a WIRED card that reaches the modem/router. Say it up front on a VM (bridged virtual card, never
+// over Wi-Fi) and on a PC whose card is Wi-Fi, instead of letting the dial fail with "no PPPoE server".
+// A gateway VM must be bridged to a WIRED host card. Over a Wi-Fi bridge the VM itself gets internet, but the
+// hypervisor only hands it frames addressed to its own IP, so it can never forward for the devices (LAN or WAN mode).
+// A live box: "internet works on the VM but not on the devices". The VM cannot see the host's card, so say it always.
+export function vmBridgeNote(pf) {
+  const fam = pf && pf.family;
+  return ["vmware", "virtualbox", "hyperv", "vm"].includes(fam) ? h("p", { class: "sub", role: "note" }, t("pf.vmbridge." + fam)) : null;
+}
+function pfNote(pf) {
+  const fam = (pf && pf.family) || "pc";
+  const key = ["vmware", "virtualbox", "hyperv", "vm"].includes(fam) ? "pf.wanneeds." + fam : pf && pf.wan_card_wireless ? "pf.wanneeds.pc.wifi" : "";
+  return key ? h("p", { class: "sub", role: "note" }, h("b", {}, t("pf.on." + fam) + " "), t(key)) : null;
+}
 
-// ONE status message for the whole line. Priority: a running switch, a failed switch, an unapplied edit, a test,
-// the live diagnosis, a bad LAN binding, then plain online/offline. Each state carries at most one reason and one
-// "what to do" line, so the page never stacks several warning boxes.
+// ONE status message for the whole line. Priority: a running switch, a test the admin just started (or its result),
+// a failed switch, an unapplied edit, the live diagnosis, a bad LAN binding, then plain online/offline. Each state
+// carries at most one reason and one "what to do" line, so the page never stacks several warning boxes.
+// The test sits ABOVE "unapplied edit": testing new credentials always means the form is edited (the switch was just
+// turned on, or a password typed), so below it the result was never shown at all (a live box report: "the test says
+// nothing, not success, not failure"). Editing a field again clears the old result.
 export function lineStatus(m) {
   const { p, applying, testing, msg, applyError, dirty, restarting, diag, bindingBad, bindingText, desired, live, linkUp, internet } = m;
+  const pf = m.pf || null;
   if (p) {
     const steps = STEPS[p.target];
     const head = p.done ? t("wan.p.done." + p.target) : p.fail ? t("wan.p.failed") : t("wan.p.title." + p.target);
@@ -89,18 +130,32 @@ export function lineStatus(m) {
       reason: p.fail ? t(p.fail) : "", todo: p.fail ? t("ln.todo.retry") : "" };
   }
   if (applying || restarting) return { tone: "info", busy: true, head: t("ln.s.restart") };
-  if (applyError) return { tone: "warn", head: t("ln.s.applyfail"), reason: applyError, mono: true, todo: t("ln.todo.applyfail") };
-  if (dirty) return { tone: "info", head: t("ln.s.dirty"), todo: t("ln.todo.dirty") };
   if (testing) return { tone: "info", busy: true, head: t("ln.s.testing") };
-  if (msg) return { tone: msg.ok ? "ok" : msg.ok === false ? "warn" : "info", head: msg.ok ? t("ln.s.testok") : t("ln.s.testbad"), reason: msg.text, mono: true, raw: msg.raw };
+  if (msg) return { tone: msg.ok ? "ok" : msg.ok === false ? "warn" : "info", head: msg.ok ? t("ln.s.testok") : t("ln.s.testbad"), reason: msg.text, mono: true, raw: msg.raw,
+    todo: dirty ? t("ln.todo.dirty") : "" };
+  if (applyError) {
+    const k = applyKind(applyError);
+    return { tone: "warn", head: t("ln.s.applyfail"), reason: t("ln.af." + k), raw: applyError,
+      todo: PF_KIND[k] ? pfHint(PF_KIND[k], pf) + " " + t("ln.todo.applyfail") : t("ln.todo.applyfail") };
+  }
+  if (dirty) return { tone: "info", head: t("ln.s.dirty"), todo: t("ln.todo.dirty") };
   if (bindingBad) return { tone: "warn", head: t("ln.s.binding"), reason: bindingText, todo: t("ln.todo.binding") };
   if (desired && live) {
     if (linkUp && internet === true) return { tone: "ok", head: t("ln.s.online.wan") };
     const router = diag && diag.code === "router-dialing";
+    // No PPPoE answer at all / no session: on a VM that is nearly always the virtual card (bridged to Wi-Fi, or to
+    // the wrong host card); on a PC the router is not in bridge mode or the cable. Say it for this machine.
+    const code = diag && diag.code;
+    const todo = router ? t("ln.todo.router")
+      : ["no-server", "no-session", "still-dialing"].includes(code) ? pfHint("pppoe", pf) + " " + t("ln.todo.lanfallback")
+      : code === "no-nic" ? pfHint("nocard", pf)
+      : t("ln.todo.wan.down");
     return { tone: "warn", head: linkUp ? t("ln.s.noint.wan") : t("ln.s.down.wan"),
       reason: diag ? t("wan.diag." + diag.code) : t("ln.r.wan.unknown"), stage: diag && diag.stage && diag.stage !== "ok" ? t("wan.diag.stage." + diag.stage) : "", detail: diag && diag.detail,
-      todo: router ? t("ln.todo.router") : t("ln.todo.wan.down") };
+      todo };
   }
+  if (internet === false && m.lanDiag === "router-unreachable") return { tone: "warn", head: t("ln.s.norouter.lan"),
+    reason: t("ln.r.norouter.lan").replace("{ip}", m.lanRouter || "?"), todo: pfHint("norouter", pf) };
   if (internet === false) return { tone: "warn", head: t("ln.s.off.lan"), todo: t("ln.todo.lan.off") };
   if (internet === true) return { tone: "ok", head: t("ln.s.online.lan") };
   return { tone: "info", head: t("ln.s.checking") };
@@ -139,7 +194,7 @@ export default function wanCard(ctx) {
 
   const runTest = async () => {
     if (s.testing) return; s.testing = true; s.msg = null; ctx.touch();
-    try { s.msg = verdict(await api.post("/api/wan/test", { pppoe_user: s.user.trim(), pppoe_password: s.pass, wan_if: s.wanIf.trim() })); }
+    try { s.msg = verdict(await api.post("/api/wan/test", { pppoe_user: s.user.trim(), pppoe_password: s.pass, wan_if: s.wanIf.trim() }), w.platform); }
     catch (e) { s.msg = { ok: false, text: `${t("wan.t.err")}: ${e.message}` }; } finally { s.testing = false; ctx.touch(); }
   };
 
@@ -169,7 +224,7 @@ export default function wanCard(ctx) {
   const nothingToApply = !dirty && on === desired && !wanBroken;
   const diag = desired && live && !dirty && w.ppp_diag && w.ppp_diag.code && w.ppp_diag.code !== "ok" ? w.ppp_diag : null;
   const bindingText = (bindingMismatch ? t("wan.lan.mismatch") : t("wan.lan.degraded.message")) + (binding.reason ? "\n" + binding.reason : "") + (s.repairError ? "\n" + s.repairError : "");
-  const st = lineStatus({ p: s.prog, applying: s.applying, testing: s.testing, msg: s.msg, applyError: s.applyError, dirty, restarting, diag, bindingBad, bindingText, desired, live, linkUp, internet });
+  const st = lineStatus({ p: s.prog, applying: s.applying, testing: s.testing, msg: s.msg, applyError: s.applyError, dirty, restarting, diag, bindingBad, bindingText, desired, live, linkUp, internet, lanDiag: w.lan_diag, lanRouter: w.lan_router, pf: w.platform });
 
   // The ONE primary action for the situation: apply a change, reconnect a broken WAN line, or repair a bad LAN binding.
   const target = on ? "wan" : "lan";
@@ -198,15 +253,17 @@ export default function wanCard(ctx) {
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("wan.title")), h("span", { class: "sub" }, t("wan.sub"))),
       chip(chipTone, live ? "WAN" : "LAN")),
     statusBox(st),
+    vmBridgeNote(w.platform),
     h("div", { class: "row-sw", style: { padding: "10px 0" } }, h("div", {}, h("b", {}, t("wan.mode")), h("span", {}, t("wan.mode.d"))),
       sw(on, t("wan.mode"), () => { s.on = !s.on; s.dirty = s.on !== desired; s.armed = ""; s.msg = null; s.applyError = ""; ctx.touch(); })),
     !on ? h("p", { class: "sub" }, t("ln.info.lanmode")) : null,
     on ? h("div", { style: { display: "flex", "flex-direction": "column", gap: "12px", "margin-top": "6px" } },
+      pfNote(w.platform),
       h("p", { class: "sub" }, t("wan.creds.d")),
       h("div", { class: "form-row" },
-        field(t("wan.user"), h("input", { class: "input ltr", value: s.user, placeholder: "user@isp", spellcheck: "false", autocomplete: "username", oninput: (e) => { s.user = e.target.value; s.dirty = true; } })),
-        field(t("wan.pass"), h("input", { class: "input ltr", type: "password", value: s.pass, autocomplete: "new-password", placeholder: s.hasPass ? t("wan.pass.stored") : t("wan.pass.enter"), oninput: (e) => { s.pass = e.target.value; s.dirty = true; } }))),
-      field(t("wan.if"), h("input", { class: "input ltr", value: s.wanIf, placeholder: "eth1", spellcheck: "false", oninput: (e) => { s.wanIf = e.target.value; s.dirty = true; } }), t("wan.if.h")),
+        field(t("wan.user"), h("input", { class: "input ltr", value: s.user, placeholder: "user@isp", spellcheck: "false", autocomplete: "username", oninput: (e) => { s.user = e.target.value; s.dirty = true; s.msg = null; } })),
+        field(t("wan.pass"), h("input", { class: "input ltr", type: "password", value: s.pass, autocomplete: "new-password", placeholder: s.hasPass ? t("wan.pass.stored") : t("wan.pass.enter"), oninput: (e) => { s.pass = e.target.value; s.dirty = true; s.msg = null; } }))),
+      field(t("wan.if"), h("input", { class: "input ltr", value: s.wanIf, placeholder: "eth1", spellcheck: "false", oninput: (e) => { s.wanIf = e.target.value; s.dirty = true; s.msg = null; } }), t("wan.if.h")),
       h("div", {}, h("button", { type: "button", class: "btn ghost sm", disabled: s.testing || working, onclick: runTest }, s.testing ? t("wan.t.running") : t("wan.t.btn")),
         h("span", { class: "sub", style: { "margin-inline-start": "10px" } }, t("wan.t.h")))) : null,
     h("div", { class: "fa", style: { "margin-top": "14px" } }, action, cancel),
@@ -216,7 +273,8 @@ export default function wanCard(ctx) {
       kv([[t("wan.k.source"), w.source === "dashboard" ? "dashboard" : "config.yaml"], [t("i.ppp"), w.ppp0 || "n/a", true], [t("wan.k.ip"), w.ppp_ip ? iso(w.ppp_ip) : "—", true],
         live ? [t("i.peer"), w.ppp_peer ? iso(w.ppp_peer) : "—", true] : null, ["IPv6", w.public_ip6 ? iso(w.public_ip6) : t("wan.k.v6none"), true],
         [t("wan.lan.active"), binding.active || "—", true], [t("wan.lan.dhcp4"), binding.dhcp_v4 || "—", true], [t("wan.lan.dhcp6"), binding.dhcp_v6 || "—", true], [t("wan.lan.shaper"), binding.shaper || "—", true],
-        [t("wan.lan.title"), t(`wan.lan.${binding.state || "unknown"}`)]]),
+        [t("wan.lan.title"), t(`wan.lan.${binding.state || "unknown"}`)],
+        w.platform ? [t("pf.k.machine"), t("pf.name." + ((w.platform && w.platform.family) || "pc")) + (w.platform.product ? " · " + w.platform.product : "") + (w.platform.wireless ? " · Wi-Fi" : ""), false] : null]),
       !onlyRepair ? h("div", { class: "fa", style: { margin: "10px 0" } }, h("button", { type: "button", class: "btn ghost sm", disabled: s.repairing, "aria-busy": String(s.repairing), onclick: () => repairLan(ctx) }, s.repairing ? t("wan.lan.repair.running") : t("wan.lan.repair.button"))) : null,
       h("h4", {}, t("wan.guide")),
       h("ol", { class: "guide" }, h("li", {}, t("wan.g1")), h("li", {}, t("wan.g2")), h("li", {}, t("wan.g3"))),
