@@ -2812,6 +2812,7 @@ QuotaManager/
 │   ├── ipv6_setup.py         # app-owned IPv6 host config: dnsmasq RA fragment, sysctl fragment,
 │   │                         #   box-DNS fix (nmcli), dnsmasq rollback, kill-switch
 │   ├── topology.py           # WAN-topology detection: is ppp0 up (for the WAN tab)?
+│   ├── platform_info.py      # VMware/VirtualBox/Hyper-V/real PC + Wi-Fi card detection: picks the "what to do" advice on the WAN tab
 │   │                         #   restart_pppoe() = public-IP renewal (v24)
 │   ├── updater.py            # self-update checks (Admin tab): version compare vs the
 │   │                         #   latest GitHub release, CHANGELOG.md parse, 24 h gate,
@@ -2860,6 +2861,7 @@ QuotaManager/
     ├── test_config.py        # typed config parsing (Linux settings)
     ├── test_netmgr.py        # TopologyManager WAN/LAN apply + rollback + PPPoE test
     ├── test_topology.py      # detect_ppp / check_internet probes (fake `ip`)
+    ├── test_platform_info.py # platform detection (fake systemd-detect-virt, DMI, sysfs) + router_reachable
     ├── test_vpn.py           # VpnManager, link parsing, config generation, and REST API
     ├── test_upnp.py          # UPnP settings/renderers, supervisor with a fake host, relay, firewall hook, REST
     ├── test_migration.py     # take-over: code/MITM, discovery parsing, probes, bundle, hand-off order, 2-box E2E, 423 freeze

@@ -631,8 +631,8 @@ def test_wan_status_message_priorities():
         import pytest
         pytest.skip("node not installed")
     src = _wan_js()
-    fn = re.search(r"const STEPS = .*?\n(?=let progToken)", src, re.S).group(0) + \
-        re.search(r"export function lineStatus.*?\n}\n", src, re.S).group(0).replace("export ", "")
+    fn = (re.search(r"const STEPS = .*?\n(?=let progToken)", src, re.S).group(0) +
+          re.search(r"export function lineStatus.*?\n}\n", src, re.S).group(0)).replace("export ", "")
     base = {"p": None, "applying": False, "testing": False, "msg": None, "applyError": "", "dirty": False,
             "restarting": False, "diag": None, "bindingBad": False, "bindingText": "", "desired": True,
             "live": True, "linkUp": True, "internet": True}
@@ -650,6 +650,11 @@ def test_wan_status_message_priorities():
         ({"testing": True, "dirty": True, "desired": False, "live": False}, "info", "ln.s.testing"),
         ({"msg": {"ok": False, "text": "x"}, "dirty": True, "desired": False, "live": False}, "warn", "ln.s.testbad"),
         ({"msg": {"ok": True, "text": "x"}, "applyError": "old", "dirty": True}, "ok", "ln.s.testok"),
+        # LAN mode, no internet: "the gateway cannot even see the router" is a different problem from "the router has
+        # no internet" (a live box: VMware's Automatic bridge picked the wrong host card and the page said only "no internet")
+        ({"desired": False, "live": False, "internet": False, "lanDiag": "router-unreachable", "lanRouter": "192.168.1.1"},
+         "warn", "ln.s.norouter.lan"),
+        ({"desired": False, "live": False, "internet": False, "lanDiag": "router-ok-no-internet"}, "warn", "ln.s.off.lan"),
     ]
     script = "const t=(k)=>k;\n" + fn + "\n" + "\n".join(
         f"{{const r=lineStatus({json.dumps({**base, **c})});console.log(r.tone+' '+r.head+' '+!!r.todo);}}"
@@ -657,3 +662,26 @@ def test_wan_status_message_priorities():
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip().splitlines()
     assert [o.split()[:2] for o in out] == [[tone, head] for _, tone, head in cases]
     assert out[1].endswith("true")  # a down line always says what to do
+
+    # The "what to do" text is chosen for the machine the gateway runs on (VMware advice vs a real PC with a cable).
+    def todo(c):
+        sc = "const t=(k)=>k;\n" + fn + f"\nconsole.log(lineStatus({json.dumps({**base, **c})}).todo);"
+        return subprocess.run(["node", "-e", sc], capture_output=True, text=True, check=True).stdout.strip()
+    lan_nr = {"desired": False, "live": False, "internet": False, "lanDiag": "router-unreachable"}
+    assert todo({**lan_nr, "pf": {"family": "vmware"}}) == "pf.norouter.vmware"
+    assert todo({**lan_nr, "pf": {"family": "pc", "wireless": True}}) == "pf.norouter.pc.wifi"
+    assert todo({**lan_nr, "pf": None}) == "pf.norouter.pc"
+    wan_ns = {"linkUp": False, "internet": False, "diag": {"code": "no-server", "stage": "discovery"}}
+    assert todo({**wan_ns, "pf": {"family": "vmware"}}).startswith("pf.pppoe.vmware ")
+    assert todo({**wan_ns, "pf": {"family": "pc", "wan_card_wireless": True}}).startswith("pf.pppoe.pc.wifi ")
+    assert todo({**wan_ns, "pf": {"family": "virtualbox"}}).endswith("ln.todo.lanfallback")
+    # a failed switch: the applier's raw line becomes one plain reason (the raw text stays under "details")
+    def af(err, pf=None):
+        sc = "const t=(k)=>k;\n" + fn + f"\nconst r=lineStatus({json.dumps({**base, 'applyError': err, 'pf': pf})});" \
+            "console.log(r.reason+'|'+r.todo+'|'+r.raw);"
+        return subprocess.run(["node", "-e", sc], capture_output=True, text=True, check=True).stdout.strip()
+    assert af("ens33 does not carry 192.168.2.1", {"family": "vmware"}).startswith("ln.af.nocard|pf.nocard.vmware ")
+    assert af("no default route via 192.168.1.1 (is the router reachable?)").startswith("ln.af.norouter|pf.norouter.pc ")
+    assert af("pppd not found: install the 'ppp' package").startswith("ln.af.noppp|ln.todo.applyfail|")
+    assert af("change the default admin password before enabling Strong WAN mode").startswith("ln.af.password|")
+    assert af("weird").endswith("|weird")

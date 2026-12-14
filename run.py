@@ -69,6 +69,7 @@ from quota.upnp import (SETTING_KEY as UPNP_SETTING_KEY, UpnpContext,
 from quota.service import QuotaService
 from quota.uplinks import UplinkMonitor
 from quota.topology import (check_internet, check_internet_dns, detect_ppp,
+                            router_reachable,
                             diagnose_pppoe, ensure_ppp_peer_options, is_cgnat,
                             probe_router_internet, read_pppoe_journal,
                             restart_pppoe)
@@ -294,6 +295,12 @@ class Gateway:
         #: box's own internet is deliberately cut (``gw_blocked`` drops the TCP
         #: probe, but UDP 53 is exempted — see quota.topology.check_internet_dns).
         self.dns_probe = dns_probe or check_internet_dns
+        #: LAN mode, internet probe failed: does the router answer at all?
+        #: (quota.topology.router_reachable; injectable for tests)
+        self.router_ping: Callable[[str], bool] = router_reachable
+        #: VMware / VirtualBox / Hyper-V / real PC + Wi-Fi card: detected once,
+        #: so every network error can say what to do on THIS kind of machine.
+        self._platform: dict[str, object] | None = None
         self.database = _db.Database(cfg.db_path)
         self.service = QuotaService(self.database, timezone=cfg.timezone)
         self.holder = SnapshotHolder()
@@ -3435,6 +3442,23 @@ class Gateway:
             return False
         return True
 
+    async def _platform_info(self) -> dict[str, object]:
+        """Kind of machine (VMware/VirtualBox/Hyper-V/other VM/real PC) and
+        whether the LAN card is Wi-Fi. The machine kind is read once; the card
+        follows the live LAN selection."""
+        from quota.platform_info import card_is_wireless, detect_platform
+        if self._platform is None:
+            try:
+                self._platform = dict(await asyncio.to_thread(detect_platform))
+            except Exception:  # noqa: BLE001
+                self._platform = {"family": "pc", "virt": "", "product": ""}
+        card = (self._lan_selection.name if self._lan_selection is not None
+                else str(getattr(self.cfg.dhcp, "interface", "") or ""))
+        wan_card = str(getattr(self, "_wan_interface", "") or "") or card
+        return {**self._platform, "card": card,
+                "wireless": card_is_wireless(card),
+                "wan_card_wireless": card_is_wireless(wan_card)}
+
     async def _wan_status(self) -> dict[str, object]:
         """Live WAN-mode status for the dashboard/API (cheap, every 15 s tick).
 
@@ -3522,6 +3546,19 @@ class Gateway:
         # dot must never claim a path the clients can't use. Gate it on the link
         # so "ppp0 down" and "internet ● Online" can't coexist.
         out["internet"] = reachable and (effective != "wan" or out["ppp0"] == "up")
+        out["platform"] = await self._platform_info()
+        if effective != "wan" and not out["internet"]:
+            # "No internet" in LAN mode has two very different causes: the box
+            # cannot reach the router at all (cable, wrong card, a VM bridged to
+            # the wrong host adapter) or the router itself is offline. Say which.
+            router = str(getattr(self.cfg.dhcp, "router_ip", "") or
+                         getattr(self.cfg.dhcp, "lan_router_ip", "") or "")
+            try:
+                seen = bool(await asyncio.to_thread(self.router_ping, router))
+            except Exception:  # noqa: BLE001
+                seen = True   # unknown: keep the plain "router has no internet"
+            out["lan_diag"] = "router-ok-no-internet" if seen else "router-unreachable"
+            out["lan_router"] = router
         if effective == "wan":
             # WHICH stage is failing (link / auth / session / ip / internet) so
             # the WAN tab can say what to do instead of a generic "down".

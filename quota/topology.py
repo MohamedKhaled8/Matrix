@@ -145,6 +145,22 @@ def check_internet_dns(servers: tuple[str, ...] = ("8.8.8.8", "1.1.1.1"),
     return False
 
 
+def router_reachable(router_ip: str, run_command: RunCommand | None = None) -> bool:
+    """True when the router answers one ping (LAN mode, internet probe failed).
+
+    Tells "the box cannot even see the router" (cable unplugged, wrong card, a
+    virtual machine bridged to the wrong host adapter: ARP never resolves) apart
+    from "the router is there but has no internet". A live box showed "No
+    internet from your router - check the router's lights" for an hour while the
+    router was fine and the VM's network adapter was bridged to the wrong card.
+    """
+    if not router_ip:
+        return False
+    run = run_command or _default_run_command
+    code, _out = run(["ping", "-c", "1", "-W", "1", router_ip])
+    return code == 0
+
+
 #: Probe targets for :func:`probe_router_internet` (not the ones the normal
 #: internet probe uses, so the two can never be confused in a capture).
 ROUTER_PROBE_HOSTS = ("9.9.9.9", "1.0.0.1")

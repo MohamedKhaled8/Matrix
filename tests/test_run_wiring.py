@@ -2106,6 +2106,36 @@ def test_holder_swap_carries_wan_status_lan(tmp_path):
         loop.close()
 
 
+def test_wan_status_lan_tells_router_unreachable_from_router_offline(tmp_path):
+    """LAN mode without internet: say whether the box cannot even see the router
+    (cable / wrong card / VM bridged to the wrong host adapter) or the router is
+    there but offline. A live VMware box got "check the router's lights" while its
+    virtual card was bridged to the wrong host adapter. Also carries the platform."""
+    cfg = _cfg(tmp_path)
+    gw = Gateway(cfg, internet_probe=lambda: False)
+    pinged = []
+    gw.router_ping = lambda ip: pinged.append(ip) or False
+    gw._platform = {"family": "vmware", "virt": "vmware", "product": "VMware"}
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(gw.startup())
+        st = loop.run_until_complete(gw._wan_status())
+        assert st["internet"] is False
+        assert st["lan_diag"] == "router-unreachable"
+        assert st["lan_router"] and pinged == [st["lan_router"]]
+        assert st["platform"]["family"] == "vmware"
+        assert set(st["platform"]) >= {"wireless", "wan_card_wireless", "card"}
+        gw.router_ping = lambda ip: True
+        assert loop.run_until_complete(gw._wan_status())["lan_diag"] == "router-ok-no-internet"
+        # online: no ping at all
+        gw.internet_probe = lambda: True
+        gw.router_ping = lambda ip: (_ for _ in ()).throw(AssertionError("pinged while online"))
+        assert "lan_diag" not in loop.run_until_complete(gw._wan_status())
+    finally:
+        loop.run_until_complete(gw.shutdown())
+        loop.close()
+
+
 def test_holder_swap_carries_wan_status_wan(tmp_path):
     """Under the WAN override the tick surfaces the WAN topology + ppp state
     (detect_ppp degrades to a safe value on a box without ppp0 — never raises)."""
