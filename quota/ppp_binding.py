@@ -45,12 +45,31 @@ def _peer_text(text: str, interface: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _redial(run: RunCommand, settle_s: float | None,
+            sleep: Callable[[float], None] | None) -> tuple[int, str]:
+    """stop -> wait for pppd to exit -> settle -> start (never an instant
+    ``systemctl restart``: the ISP allows ONE session per username and keeps the
+    old one for a few seconds, so an instant re-dial lands as a second, dead
+    session or gets no PADO at all)."""
+    from quota.topology import PPPOE_SETTLE_S, restart_pppoe
+    kwargs: dict[str, object] = {"run_command": run,
+                                 "settle_s": PPPOE_SETTLE_S if settle_s is None else settle_s}
+    if sleep is not None:
+        kwargs["sleep"] = sleep
+    result = restart_pppoe(**kwargs)  # type: ignore[arg-type]
+    if result.get("restarted"):
+        return 0, ""
+    return 1, str(result.get("detail") or "PPPoE service restart failed")
+
+
 def reconcile_ppp_interface(
     *,
     wan_interface: str,
     run: RunCommand,
     peer_path: Path = Path("/etc/ppp/peers/quota-wan"),
     service_path: Path = Path("/etc/systemd/system/quota-wan-ppp.service"),
+    settle_s: float | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> bool:
     """Update PPPoE's bare peer interface and reload its unit when necessary."""
     if not _IFACE.fullmatch(wan_interface):
@@ -92,7 +111,7 @@ def reconcile_ppp_interface(
             if code != 0:
                 raise RuntimeError(output.strip() or "systemd daemon-reload failed")
         if service_path.exists():
-            code, output = run(["systemctl", "restart", "quota-wan-ppp"])
+            code, output = _redial(run, settle_s, sleep)
             if code != 0:
                 raise RuntimeError(output.strip() or "PPPoE service restart failed")
             code, output = run(["systemctl", "is-active", "--quiet",
@@ -108,7 +127,7 @@ def reconcile_ppp_interface(
             if service_changed:
                 run(["systemctl", "daemon-reload"])
             if service_path.exists():
-                run(["systemctl", "restart", "quota-wan-ppp"])
+                _redial(run, settle_s, sleep)
         except OSError:
             log.exception("could not roll back the PPPoE interface update")
         log.error("PPPoE interface update to %s failed: %s", wan_interface, exc)

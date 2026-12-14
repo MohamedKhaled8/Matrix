@@ -13,7 +13,8 @@ function ensurePolling(ctx) {
   if (timer) return;
   timer = setInterval(async () => {
     if (!mine()) { clearInterval(timer); timer = null; return; }
-    await Promise.allSettled([loadStatus(), loadRouting(), loadLogs()]);
+    // a list that never loaded (server restarting) is retried until it answers
+    await Promise.allSettled([loadStatus(), loadRouting(), loadLogs(), ...(vpn.nodesOk ? [] : [loadNodes()])]);
     ctx.touch();
   }, 3000);
 }
@@ -107,6 +108,13 @@ function hero(ctx, st) {
       mini(t("vpn.uptime"), on && up ? iso(`${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`) : "—")));
 }
 
+// Shown instead of "nothing here" while a list has not been answered by the server.
+function loadState(ctx, err, retry) {
+  if (!err) return h("div", { class: "skeleton", style: { height: "120px" } });
+  return h("div", { class: "empty", role: "alert" }, t("vpn.loaderr"), " ",
+    h("button", { class: "btn sm", onclick: async () => { await retry(); ctx.touch(); } }, t("vpn.retry")));
+}
+
 function nodes(ctx, st) {
   const activeId = st?.active_node_id != null ? Number(st.active_node_id) : null;
   const connected = st?.state === "connected";
@@ -130,7 +138,8 @@ function nodes(ctx, st) {
   return h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, t("vpn.nodes")), h("div", { class: "grow" }),
       h("button", { class: "btn primary sm", onclick: () => nodeDialog(ctx, null) }, "+ " + t("vpn.add"))),
-    vpn.nodes.length ? h("div", { class: "list" }, vpn.nodes.map(row)) : h("div", { class: "empty" }, t("vpn.nonodes")),
+    !vpn.nodesOk ? loadState(ctx, vpn.nodesErr, () => loadNodes().catch(() => {}))
+      : vpn.nodes.length ? h("div", { class: "list" }, vpn.nodes.map(row)) : h("div", { class: "empty" }, t("vpn.nonodes")),
     h("div", { class: "setting", style: { "margin-block-start": "12px" } }, h("div", {}, h("div", { class: "t" }, t("vpn.insecure")), h("div", { class: "d" }, t("vpn.insecure.d"))),
       toggle(vpn.settings.allow_insecure, t("vpn.insecure"), async () => {
         const v = !vpn.settings.allow_insecure; vpn.settings.allow_insecure = v; ctx.touch();
@@ -151,11 +160,12 @@ function routing(ctx) {
     await loadRouting().catch(() => {}); ctx.touch(); };
   const list = h("div", { class: "scroll", onscroll: (e) => { routeTop = e.currentTarget.scrollTop; } });
   requestAnimationFrame(() => { list.scrollTop = routeTop; });
-  const fill = () => { const items = visible(); list.replaceChildren(...(items.length ? items.map((x) => h("div", { class: "route-row" },
+  const fill = () => { if (!vpn.routingOk) return; const items = visible(); list.replaceChildren(...(items.length ? items.map((x) => h("div", { class: "route-row" },
       h("div", { class: "grow" }, h("div", { class: "name" }, x.name), x.mac ? h("div", { class: "sub mono" }, iso(x.mac)) : null),
       h("span", { class: "pill " + (x.route_vpn_effective ? "ok" : "") }, x.route_vpn_effective ? t("vpn.via_vpn") : t("vpn.direct")),
       toggle(x.route_vpn, x.name, () => set([x], !x.route_vpn)))) : [h("div", { class: "empty" }, t("ov.nousers"))])); };
   fill();
+  if (!vpn.routingOk) list.replaceChildren(loadState(ctx, vpn.routingErr, () => loadRouting().catch(() => {})));
   // Why the pills read Direct even for Via-VPN rows: the server reports
   // the effective state; when the VPN is off it wins over a share-off
   // state (one line, never on the healthy path).

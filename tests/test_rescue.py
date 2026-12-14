@@ -1,4 +1,5 @@
 """netrex-rescue: the emergency switch back to LAN mode must work with the app down."""
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -64,3 +65,58 @@ def test_rescue_script_is_valid_and_documented():
         assert word in text
     post = (REPO / "scripts" / "post_install.sh").read_text(encoding="utf-8")
     assert "/usr/local/sbin/netrex-rescue" in post
+
+
+
+def test_rescue_command_is_a_copy_not_a_symlink_into_the_app():
+    """`restore` puts back older code; a version without the script took the
+    command with it ("netrex-rescue: command not found" while offline)."""
+    post = (REPO / "scripts" / "post_install.sh").read_text(encoding="utf-8")
+    assert 'install -m 755 "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue' in post
+    assert "ln -sf \"$APP_DIR/scripts/netrex-rescue.sh\"" not in post
+
+
+def test_lan_rescue_works_without_the_apps_rescue_module(tmp_path):
+    """After a rollback to a version with no quota/rescue.py, `lan` switches
+    directly: dial off, addresses + default route via the router, topology=lan
+    saved in config.yaml and the DB."""
+    import sqlite3
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    log = tmp_path / "calls"
+    for name in ("systemctl", "pkill", "nmcli", "ip", "ping"):
+        body = 'echo "%s $*" >> "$CALLS"\n' % name
+        if name == "nmcli":
+            body += 'case "$*" in *GENERAL.CON-UUID*) echo uuid-1 ;; esac\n'
+        if name == "ping":
+            body += "exit 0\n"
+        (stubs / name).write_text("#!/bin/bash\n" + body)
+        (stubs / name).chmod(0o755)
+    conf = tmp_path / "config.yaml"
+    conf.write_text("dhcp:\n  interface: ens33\n  gateway_ip: 192.168.2.1\n"
+                    "  lan_router_ip: 192.168.1.1\n  uplink_ip: 192.168.1.110\n"
+                    "  lan_cidr: 24\nengine:\n  topology: wan\n")
+    db = tmp_path / "quota.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+    con.commit()
+    con.close()
+    app = tmp_path / "app"
+    (app / "quota").mkdir(parents=True)          # old code: no rescue.py
+    script = (REPO / "scripts" / "netrex-rescue.sh").read_text(encoding="utf-8")
+    script = script.replace('[ "$(id -u)" -eq 0 ] ||', "true ||").replace("sleep 5", ":")
+    (tmp_path / "rescue.sh").write_text(script)
+    env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", CALLS=str(log),
+               APP_DIR=str(app), CONF=str(conf), QUOTA_DB=str(db))
+    r = subprocess.run(["bash", str(tmp_path / "rescue.sh"), "lan"], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = log.read_text()
+    assert "systemctl disable --now quota-wan-ppp" in calls
+    assert "ip route replace default via 192.168.1.1 dev ens33" in calls
+    assert "ip addr add 192.168.1.110/24 dev ens33" in calls
+    assert "nmcli con mod uuid-1 ipv4.method manual" in calls
+    assert "topology: lan" in conf.read_text()
+    con = sqlite3.connect(db)
+    assert dict(con.execute("SELECT key, value FROM settings"))["topology"] == "lan"
+    con.close()

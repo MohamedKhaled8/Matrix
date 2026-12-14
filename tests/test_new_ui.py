@@ -631,8 +631,8 @@ def test_wan_status_message_priorities():
         import pytest
         pytest.skip("node not installed")
     src = _wan_js()
-    fn = re.search(r"const STEPS = .*?\n(?=let progToken)", src, re.S).group(0) + \
-        re.search(r"export function lineStatus.*?\n}\n", src, re.S).group(0).replace("export ", "")
+    fn = (re.search(r"const STEPS = .*?\n(?=let progToken)", src, re.S).group(0) +
+          re.search(r"export function lineStatus.*?\n}\n", src, re.S).group(0)).replace("export ", "")
     base = {"p": None, "applying": False, "testing": False, "msg": None, "applyError": "", "dirty": False,
             "restarting": False, "diag": None, "bindingBad": False, "bindingText": "", "desired": True,
             "live": True, "linkUp": True, "internet": True}
@@ -645,6 +645,16 @@ def test_wan_status_message_priorities():
         ({"applyError": "boom", "dirty": True}, "warn", "ln.s.applyfail"),
         ({"bindingBad": True, "desired": False, "live": False}, "warn", "ln.s.binding"),
         ({"restarting": True}, "info", "ln.s.restart"),
+        # a PPPoE test always runs with an edited form (switch just turned on / password typed):
+        # its progress and its result must win over "unapplied edit", or the admin sees nothing
+        ({"testing": True, "dirty": True, "desired": False, "live": False}, "info", "ln.s.testing"),
+        ({"msg": {"ok": False, "text": "x"}, "dirty": True, "desired": False, "live": False}, "warn", "ln.s.testbad"),
+        ({"msg": {"ok": True, "text": "x"}, "applyError": "old", "dirty": True}, "ok", "ln.s.testok"),
+        # LAN mode, no internet: "the gateway cannot even see the router" is a different problem from "the router has
+        # no internet" (a live box: VMware's Automatic bridge picked the wrong host card and the page said only "no internet")
+        ({"desired": False, "live": False, "internet": False, "lanDiag": "router-unreachable", "lanRouter": "192.168.1.1"},
+         "warn", "ln.s.norouter.lan"),
+        ({"desired": False, "live": False, "internet": False, "lanDiag": "router-ok-no-internet"}, "warn", "ln.s.off.lan"),
     ]
     script = "const t=(k)=>k;\n" + fn + "\n" + "\n".join(
         f"{{const r=lineStatus({json.dumps({**base, **c})});console.log(r.tone+' '+r.head+' '+!!r.todo);}}"
@@ -652,3 +662,84 @@ def test_wan_status_message_priorities():
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip().splitlines()
     assert [o.split()[:2] for o in out] == [[tone, head] for _, tone, head in cases]
     assert out[1].endswith("true")  # a down line always says what to do
+
+    # The "what to do" text is chosen for the machine the gateway runs on (VMware advice vs a real PC with a cable).
+    def todo(c):
+        sc = "const t=(k)=>k;\n" + fn + f"\nconsole.log(lineStatus({json.dumps({**base, **c})}).todo);"
+        return subprocess.run(["node", "-e", sc], capture_output=True, text=True, check=True).stdout.strip()
+    lan_nr = {"desired": False, "live": False, "internet": False, "lanDiag": "router-unreachable"}
+    assert todo({**lan_nr, "pf": {"family": "vmware"}}) == "pf.norouter.vmware"
+    assert todo({**lan_nr, "pf": {"family": "pc", "wireless": True}}) == "pf.norouter.pc.wifi"
+    assert todo({**lan_nr, "pf": None}) == "pf.norouter.pc"
+    wan_ns = {"linkUp": False, "internet": False, "diag": {"code": "no-server", "stage": "discovery"}}
+    assert todo({**wan_ns, "pf": {"family": "vmware"}}).startswith("pf.pppoe.vmware ")
+    assert todo({**wan_ns, "pf": {"family": "pc", "wan_card_wireless": True}}).startswith("pf.pppoe.pc.wifi ")
+    assert todo({**wan_ns, "pf": {"family": "virtualbox"}}).endswith("ln.todo.lanfallback")
+    # a failed switch: the applier's raw line becomes one plain reason (the raw text stays under "details")
+    def af(err, pf=None):
+        sc = "const t=(k)=>k;\n" + fn + f"\nconst r=lineStatus({json.dumps({**base, 'applyError': err, 'pf': pf})});" \
+            "console.log(r.reason+'|'+r.todo+'|'+r.raw);"
+        return subprocess.run(["node", "-e", sc], capture_output=True, text=True, check=True).stdout.strip()
+    assert af("ens33 does not carry 192.168.2.1", {"family": "vmware"}).startswith("ln.af.nocard|pf.nocard.vmware ")
+    assert af("no default route via 192.168.1.1 (is the router reachable?)").startswith("ln.af.norouter|pf.norouter.pc ")
+    assert af("pppd not found: install the 'ppp' package").startswith("ln.af.noppp|ln.todo.applyfail|")
+    assert af("change the default admin password before enabling Strong WAN mode").startswith("ln.af.password|")
+    assert af("weird").endswith("|weird")
+    # a gateway VM always carries the "bridge to a WIRED card" note (over a Wi-Fi bridge the VM has internet and the
+    # devices have none: a live box), a real PC never does
+    assert "vmBridgeNote(w.platform)" in src
+    assert re.search(r'export function vmBridgeNote.*?"pf\.vmbridge\." \+ fam', src, re.S)
+
+
+
+def test_rebuild_keeps_open_panels_scroll_and_focus():
+    """Live snapshots rebuild the page; <details> the person opened (Automatic renewal, Details and help...)
+    must not snap shut. The page shell and the drawer both carry that state across the rebuild."""
+    import shutil
+    import subprocess
+
+    main = (UI / "js" / "main.js").read_text(encoding="utf-8")
+    assert "captureUi(" in main and "restoreUi(" in main
+    assert "uiState.js" in main
+    drawer = (UI / "js" / "components" / "drawer.js").read_text(encoding="utf-8")
+    assert "captureUi(" in drawer and "restoreUi(" in drawer
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    res = subprocess.run(
+        ["node", "--test", str(UI / "js" / "core" / "uiState.test.mjs")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_internet_card_sections_are_frames_not_collapsibles():
+    """'Automatic renewal' and 'Details and help' are always-visible frames: nothing to open, nothing to lose
+    on the 5 s refresh."""
+    src = (UI / "js" / "pages" / "internetWan.js").read_text(encoding="utf-8")
+    assert src.count('h("section", { class: "frame" }') == 2
+    for key in ("i.auto", "ln.details"):
+        assert f'h("h4", {{ class: "frame-t" }}, t("{key}"))' in src
+    assert 'h("summary", { class: "sub" }, t("i.auto"))' not in src
+    assert 'h("summary", { class: "sub" }, t("ln.details"))' not in src
+    assert ".frame{" in (UI / "css" / "components.css").read_text(encoding="utf-8")
+
+
+def test_vpn_list_never_claims_empty_before_the_server_answered():
+    """A failed/pending /api/vpn/nodes (e.g. while the service restarts after an
+    update) must show loading / error+retry, never "No nodes yet"; a later failure
+    keeps the last good list."""
+    import json
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    probe = Path(__file__).parent / "js" / "vpn_load_probe.mjs"
+    out = subprocess.run([node, str(probe), str(ROOT)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    a, b, c = [json.loads(x) for x in out.stdout.strip().splitlines()]
+    assert a["ok"] is False and a["n"] == 0 and a["err"] and a["loaded"] is True
+    assert b == {"ok": True, "n": 1, "err": "", "loaded": True}
+    assert c["ok"] is True and c["n"] == 1 and c["err"]
+    page = (UI / "js" / "pages" / "vpn.js").read_text(encoding="utf-8")
+    assert "vpn.nodesOk" in page and "vpn.routingOk" in page

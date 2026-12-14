@@ -8,11 +8,39 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
-Fixed:
+### Changed
+- The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
+- **Every Internet-page error now says what to do on YOUR machine.** Netrex detects whether it runs on a real computer or inside VMware, VirtualBox, Hyper-V or another virtual machine, and whether its network card is Wi-Fi. When PPPoE gets no answer, when a LAN/WAN switch fails, or when the network card is missing, the message gives the steps for that setup: for VMware, which setting to change (Virtual Network Editor, bridge to the named card and never "Automatic", adapter Connected), and that PPPoE never works through a Wi-Fi bridge; for a real computer, the cable, the port light and the router's bridge mode. A failed switch shows one plain reason; the technical line is still there under "Details".
+- **Inside a virtual machine, the Internet page always says it must be bridged to a wired card.** Bridged over Wi-Fi, the VM itself has internet but the devices get none (in LAN and WAN mode); the page now says so up front.
+- **In LAN mode, "no internet" now tells two problems apart:** the router has no internet, or the gateway cannot reach the router at all (unplugged cable, wrong card, or a virtual machine bridged to the wrong adapter).
+
+### Fixed
+- The VPN page no longer says "No nodes yet" (or an empty routing list) when the list simply has not loaded yet, for example right after an update or restart. It shows a loading placeholder, or a clear error with a Retry button, and keeps trying by itself. Your saved VPN profiles were never deleted.
+- Collapsible sections (such as “Automatic renewal” and “Details and help”) no longer close by themselves a few seconds after you open them. The dashboard also keeps the scroll position of inner lists and the focused control when it refreshes.
+- **Switching between LAN and WAN mode sometimes failed for no reason** with "interface ... does not carry 192.168.2.1". The check itself was unreliable; the card was fine.
+- **The PPPoE test showed nothing** (no success, no failure) when the form had unsaved changes, which is always the case right after turning WAN mode on. The result now always shows.
+- **Loading spinners and the side menu flickered** as if the page reloaded every few seconds.
+- **PPPoE reconnects more reliably** after a restart of the box: the dial is stopped cleanly before it is started again.
+- **`netrex-rescue lan` works even after `netrex-rescue full` went back to an older version.** Before, the command could disappear or fail in that case.
 - **Backup line health check is stricter.** A reply only counts when it is a real DNS answer to the question Netrex asked (matching id, no error). A login page or router answering with an error, or a stray packet, no longer makes a dead line look healthy. The check id is random now.
 - **The backup line card now says plainly that it is IPv4 only and that UPnP/port forwards do not follow the backup line.**
 
 ## [0.6.6] — 2026-12-13
+
+> **⚠️ تحذير / WARNING — 0.6.5**
+>
+> **العربية:** التحديث من داخل لوحة التحكم في الإصدار **0.6.5** به عطل. لا تحمّل 0.6.5، ومن يستخدمه يجب أن يثبّت **0.6.6** يدويًا مرة واحدة فقط:
+>
+> **English:** The in-dashboard updater in **0.6.5** is broken. Do not install 0.6.5. If you already run it, install **0.6.6** by hand, once:
+>
+> ```bash
+> cd /tmp && wget https://github.com/UserJoo9/Netrex/releases/download/v0.6.6/netrex_0.6.6_all.deb
+> sudo apt-get install ./netrex_0.6.6_all.deb
+> ```
+>
+> اتركه حتى ينتهي تمامًا، وبعدها يعمل التحديث من لوحة التحكم عادي. / Let it finish; afterwards dashboard updates work normally.
+>
+> لو انقطع الإنترنت بعد أي تحديث نفّذ / If internet is lost after any update, run: `sudo netrex-rescue full`
 
 Added:
 - **VPN state tags on every person and device.** While VPN sharing is on, **People & devices** shows a tag next to each person and device: *Through VPN*, *VPN-exempt* (skips the VPN), *VPN down, direct* (sharing is on but the tunnel is not up, so traffic goes out directly) or *Not through VPN* (outside the shared network, such as the guest VLAN). A person whose devices differ shows *Partly through VPN*. With VPN sharing switched off, no VPN tags are shown at all.
