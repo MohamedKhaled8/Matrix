@@ -30,6 +30,15 @@
 
 set -euo pipefail
 
+# `cmd | grep -q X` is NOT safe under `set -o pipefail`: grep -q exits at the
+# first match and `cmd` (ip, nmcli, printf ...) is killed by SIGPIPE when it
+# writes its next line, so the pipeline "fails" although the text is there.
+# `ip addr show` writes one line per address, and on a 1-vCPU box this lost
+# the race ~1 time in 8 ("interface ens33 does not carry 192.168.2.1 - WAN mode
+# is dead without it" with the address present). qgrep reads ALL its input, so
+# the writer never sees a closed pipe.
+qgrep() { grep "$@" >/dev/null; }
+
 log()  { echo -e "\e[1;36m[topology]\e[0m $*"; }
 warn() { echo -e "\e[1;33m[topology]\e[0m $*"; }
 die()  { echo -e "\e[1;31m[topology] $*\e[0m" >&2; exit 1; }
@@ -98,13 +107,20 @@ _validate_lan
 # ifupdown file only takes effect on ifup/reboot).
 # ---------------------------------------------------------------------------
 _nm_profile() {
-    # NetworkManager keys connections by PROFILE NAME, not interface.
+    # The UUID of the profile on $LAN_IF (nmcli takes a UUID wherever it takes a
+    # name, and a UUID is never ambiguous: two "Wired connection 1" profiles, or
+    # a name with ':' in it, made every nmcli call below fail silently).
+    # 1) the profile active on the card, 2) a saved profile bound to the card.
     local p
-    p="$(nmcli -t -f GENERAL.DEVICE,NAME con show 2>/dev/null \
-         | awk -F: -v want="$LAN_IF" '$1 == want {print $2; exit}')" || true
+    p="$(nmcli -g GENERAL.CON-UUID device show "$LAN_IF" 2>/dev/null)" || true
+    [ "$p" = "--" ] && p=""
     if [ -z "$p" ]; then
-        p="$(nmcli -t -f NAME,DEVICE con show 2>/dev/null \
-             | awk -F: -v want="$LAN_IF" '$2 == want {print $1; exit}')" || true
+        local u
+        for u in $(nmcli -g UUID con show 2>/dev/null || true); do
+            if [ "$(nmcli -g connection.interface-name con show "$u" 2>/dev/null)" = "$LAN_IF" ]; then
+                p="$u"; break
+            fi
+        done
     fi
     echo "$p"
 }
@@ -155,11 +171,11 @@ _nic_apply() {
 
 # Remove an IPv4 address if present (best-effort).
 _ip_del() { local cidr="${2:-$LAN_CIDR}"
-            ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $1/" \
+            ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $1/" \
             && ip addr del "$1/$cidr" dev "$LAN_IF" >/dev/null 2>&1 || true; }
 # Add an IPv4 address if absent (best-effort).
 _ip_add() { local cidr="${2:-$LAN_CIDR}"
-            ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $1/" \
+            ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $1/" \
             || ip addr add "$1/$cidr" dev "$LAN_IF" >/dev/null 2>&1 || true; }
 
 _nic_wan() {
@@ -175,7 +191,7 @@ _nic_wan() {
     # cannot reach the internet through the box.
     [ -n "$LAN_IP" ] && _ip_add "$LAN_IP"
     _validate_lan "$CLIENT_IP/$CLIENT_CIDR"
-    ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $CLIENT_IP/" \
+    ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $CLIENT_IP/" \
         || die "interface $LAN_IF does not carry $CLIENT_IP — WAN mode is dead without it"
 }
 
@@ -188,7 +204,7 @@ _nic_lan() {
     ip route replace default via "$WAN_GATEWAY" dev "$LAN_IF" \
         || die "could not set the default route via $WAN_GATEWAY on $LAN_IF — is the router reachable and is $LAN_IP on that card?"
     for expect in "$LAN_IP" "$CLIENT_IP"; do
-        ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $expect/" \
+        ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $expect/" \
             || die "interface $LAN_IF does not carry $expect — LAN mode is dead without it"
     done
     _validate_lan "$CLIENT_IP/$CLIENT_CIDR"
@@ -293,7 +309,10 @@ PREV_TAKEN=0
 _state_snapshot() {
     systemctl is-active --quiet quota-wan-ppp 2>/dev/null && PREV_PPP_ACTIVE=1
     systemctl is-enabled --quiet quota-wan-ppp 2>/dev/null && PREV_PPP_ENABLED=1
-    PREV_DEFROUTE="$(ip -4 route show default 2>/dev/null | head -n 1)" || PREV_DEFROUTE=""
+    # sed reads all input (head -n 1 + pipefail lost the route to SIGPIPE when
+    # there were two default routes, e.g. ppp0 + the router, and the restore
+    # then had nothing to put back).
+    PREV_DEFROUTE="$(ip -4 route show default 2>/dev/null | sed -n 1p)" || true
     PREV_TAKEN=1
 }
 
@@ -374,16 +393,16 @@ _dnsmasq_reload() {
     # our fragment names $LAN_IF (it was a false "not bound" that failed the
     # switch back to LAN).
     local multi=0
-    if printf '%s\n' "$sockets" | grep -Eq "0\.0\.0\.0:67[[:space:]].*dnsmasq" \
+    if printf '%s\n' "$sockets" | qgrep -E "0\.0\.0\.0:67[[:space:]].*dnsmasq" \
             && grep -qx "interface=$LAN_IF" /etc/dnsmasq.d/quota-gateway.conf; then
         multi=1
     fi
-    printf '%s\n' "$sockets" | grep -Eq "0\.0\.0\.0%${LAN_IF}:67([[:space:]]|$)" \
+    printf '%s\n' "$sockets" | qgrep -E "0\.0\.0\.0%${LAN_IF}:67([[:space:]]|$)" \
         || [ "$multi" = 1 ] \
         || die "dnsmasq DHCPv4 is not bound to $LAN_IF; previous fragment will be restored"
     if [ "$IPV6_ENABLE" = 1 ]; then
-        printf '%s\n' "$sockets" | grep -Fq "[::]%${LAN_IF}:547 " \
-            || { [ "$multi" = 1 ] && printf '%s\n' "$sockets" | grep -Eq "\[::\]:547[[:space:]].*dnsmasq"; } \
+        printf '%s\n' "$sockets" | qgrep -F "[::]%${LAN_IF}:547 " \
+            || { [ "$multi" = 1 ] && printf '%s\n' "$sockets" | qgrep -E "\[::\]:547[[:space:]].*dnsmasq"; } \
             || die "dnsmasq DHCPv6 is not bound to $LAN_IF; previous fragment will be restored"
     fi
     DNSMASQ_PENDING=0
@@ -507,7 +526,7 @@ EOF
     # Clamp TCP MSS to Path MTU on ppp0 (MTU 1492) so forwarded TCP traffic is
     # never dropped. Once: every WAN apply used to append another copy.
     if command -v nft >/dev/null 2>&1 && nft list table inet quota_nat >/dev/null 2>&1; then
-        nft list chain inet quota_nat postrouting 2>/dev/null | grep -q 'oifname "ppp0".*maxseg size set rt mtu' \
+        nft list chain inet quota_nat postrouting 2>/dev/null | qgrep 'oifname "ppp0".*maxseg size set rt mtu' \
             || nft add rule inet quota_nat postrouting oifname "ppp0" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
     fi
 }

@@ -6,14 +6,14 @@ import { openDialog } from "../components/dialog.js";
 import { toast } from "../components/toast.js";
 
 let macArmed = "";
-const net = { cfg: null, guest: null, up: null, vlan: null, dns: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
+const net = { cfg: null, guest: null, up: null, vlan: null, dns: null, alerts: null, leases: [], vouchers: [], macs: { allow: [], deny: [] }, loading: false, at: 0, failAt: 0 };
 const macDraft = { allow: "", deny: "" };
-let draft = null, gdraft = null, udraft = null, vdraft = null, ddraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
+let draft = null, gdraft = null, udraft = null, vdraft = null, ddraft = null, adraft = null, voucherDraft = { quota_gb: 1, expires_at: "", comment: "" }, armedDel = null, voucherArmed = "", voucherBusy = false, busy = false;
 
 async function load(ctx, force) {
   if (net.loading || (!force && net.cfg && Date.now() - net.at < 30000)) return;
   net.loading = true;
-  try { const [cfg, leases, macs, guest, vouchers, up, vlan, dns] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers"), api.get("/api/network/uplinks").catch(() => null), api.get("/api/network/guest-vlan").catch(() => null), api.get("/api/network/dns-mode").catch(() => null)]); net.cfg = cfg; net.guest = guest; net.up = up; net.vlan = vlan; net.dns = dns; gdraft = null; udraft = null; vdraft = null; ddraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
+  try { const [cfg, leases, macs, guest, vouchers, up, vlan, dns, alerts] = await Promise.all([api.get("/api/network"), api.get("/api/network/static-leases"), api.get("/api/mac-lists"), api.get("/api/guest"), api.get("/api/guest/vouchers"), api.get("/api/network/uplinks").catch(() => null), api.get("/api/network/guest-vlan").catch(() => null), api.get("/api/network/dns-mode").catch(() => null), api.get("/api/network/alerts").catch(() => null)]); net.cfg = cfg; net.guest = guest; net.up = up; net.vlan = vlan; net.dns = dns; net.alerts = alerts; gdraft = null; udraft = null; vdraft = null; ddraft = null; adraft = null; net.leases = leases; net.vouchers = vouchers.vouchers || []; net.macs = { allow: macs.allow || [], deny: macs.deny || [] }; net.at = Date.now(); }
   catch { net.failAt = Date.now(); } finally { net.loading = false; ctx.touch(); }
 }
 
@@ -35,7 +35,7 @@ export default function network(ctx) {
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(gdraft[key] ?? 0), oninput: (e) => { gdraft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const gsave = run(async () => { const b = {}; if (gdraft.quota_gb > 0) b.quota_gb = gdraft.quota_gb; if (gdraft.limit >= 1) b.limit = Math.round(gdraft.limit); b.speed_limit_mbps = gdraft.speed_limit_mbps; await gpost(b); });
   const u = net.up, ust = (u && u.status) || {};
-  if (u && !udraft) udraft = { enabled: !!u.enabled, backup_interface: u.backup_interface, backup_gateway: u.backup_gateway, primary_interface: u.primary_interface, check_hosts: (u.check_hosts || []).join(", "), interval_s: u.interval_s, fail_count: u.fail_count, failback_delay_s: u.failback_delay_s };
+  if (u && !udraft) udraft = { enabled: !!u.enabled, backup_interface: u.backup_interface, backup_gateway: u.backup_gateway, primary_interface: u.primary_interface, check_hosts: (u.check_hosts || []).join(", "), interval_s: u.interval_s, fail_count: u.fail_count, failback_delay_s: u.failback_delay_s, policy_routing: !!u.policy_routing };
   const ufield = (label, key, type, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input" + (type === "number" ? "" : " ltr"), type, spellcheck: "false", value: String(udraft[key] ?? ""), oninput: (e) => { udraft[key] = type === "number" ? (+e.target.value || 0) : e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const usel = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
@@ -52,6 +52,10 @@ export default function network(ctx) {
   const dfield = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input ltr", type: "text", spellcheck: "false", value: String(ddraft[key] ?? ""), oninput: (e) => { ddraft[key] = e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const dsave = run(async () => { const r = await api.post("/api/network/dns-mode", { ...ddraft, ipv6_servers: String(ddraft.ipv6_servers).split(/[\s,]+/).filter(Boolean) }); if (r.error) throw new Error(r.error); if (r.warnings && r.warnings.length) toast(r.warnings.join(" "), "bad"); }, t("n.saved"));
+  const a = net.alerts;
+  if (a && !adraft) adraft = { enabled: !!a.enabled, webhook_url: a.webhook_url || "", events: a.events || ["device.new"] };
+  const asave = run(async () => { await api.post("/api/network/alerts", { ...adraft }); });
+  const atest = run(async () => { await api.post("/api/network/alerts/test", { webhook_url: adraft.webhook_url }); }, t("n.alert.test.ok"));
   const field = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(draft[key] ?? 0), oninput: (e) => { draft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const row = (title, sub, on, fn) => h("div", { class: "row-sw", style: { padding: "12px 0" } }, h("div", {}, h("b", {}, title), h("span", {}, sub)), sw(on, title, fn));
@@ -207,6 +211,7 @@ export default function network(ctx) {
       row(t("n.up.enable"), t("n.up.enable.d"), udraft.enabled, () => { udraft.enabled = !udraft.enabled; ctx.touch(); }),
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, usel(t("n.up.backup"), "backup_interface", t("n.up.backup.h")), ufield(t("n.up.gw"), "backup_gateway", "text", t("n.up.gw.h")), usel(t("n.up.primary"), "primary_interface", t("n.up.primary.h"))),
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, ufield(t("n.up.hosts"), "check_hosts", "text", t("n.up.hosts.h")), ufield(t("n.up.interval"), "interval_s", "number"), ufield(t("n.up.fails"), "fail_count", "number"), ufield(t("n.up.delay"), "failback_delay_s", "number", t("n.up.delay.h"))),
+      h("div", { style: { "margin-top": "12px", "border-top": "1px solid var(--line)" } }, row(t("n.up.policy"), t("n.up.policy.d"), udraft.policy_routing, () => { udraft.policy_routing = !udraft.policy_routing; ctx.touch(); })),
       u.enabled ? h("div", { class: "kv", style: { margin: "12px 0 0" } }, line(t("n.up.primary.l"), ust.primary || {}), line(t("n.up.backup.l"), ust.backup || {}),
         h("div", {}, h("span", { class: "k" }, t("n.up.last")), h("span", { class: "v" }, ust.last_event ? `${ust.last_change ? iso(ust.last_change) + " · " : ""}${ust.last_event}` : "—"))) : null,
       h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: usave }, t("n.save")))) : null,
@@ -228,6 +233,16 @@ export default function network(ctx) {
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, dfield(t("n.dns.v6"), "ipv6_servers", t("n.dns.v6.h"))),
       row(t("n.dns.v6adv"), t("n.dns.v6adv.d"), ddraft.ipv6_advertise, () => { ddraft.ipv6_advertise = !ddraft.ipv6_advertise; ctx.touch(); }),
       h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: dsave }, t("n.save")))) : null,
+    a ? h("section", { class: "card c12" },
+      h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.alert.title")), h("span", { class: "sub" }, t("n.alert.d"))), chip(a.enabled ? "ok" : "", a.enabled ? t("n.st.on") : t("n.st.off"))),
+      h("div", { class: "warnbox", style: { "margin-bottom": "14px" } }, t("n.alert.note")),
+      row(t("n.alert.on"), t("n.alert.on.d"), adraft.enabled, () => { adraft.enabled = !adraft.enabled; ctx.touch(); }),
+      h("div", { class: "field", style: { "margin-top": "12px" } }, h("label", {}, t("n.alert.url")),
+        h("input", { class: "input ltr", type: "url", spellcheck: "false", autocomplete: "off", value: adraft.webhook_url, oninput: (e) => { adraft.webhook_url = e.target.value.trim(); } }),
+        h("span", { class: "sub" }, t("n.alert.url.h"))),
+      h("div", { class: "fa", style: { "margin-top": "14px" } },
+        h("button", { type: "button", class: "btn ghost", onclick: atest }, t("n.alert.test")),
+        h("button", { type: "button", class: "btn primary", onclick: asave }, t("n.save")))) : null,
     vouchersPanel(), macCard("allow"), macCard("deny"), h("datalist", { id: "qm-macs2" }, [...known].map(([m, n]) => h("option", { value: m }, n))),
     h("section", { class: "card c12" },
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("n.leases")), h("span", { class: "sub" }, t("n.leases.d"))), h("button", { type: "button", class: "btn primary sm", onclick: leaseDialog }, icon("plus", 15), t("n.leases.new"))),

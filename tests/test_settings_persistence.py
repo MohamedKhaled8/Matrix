@@ -140,6 +140,37 @@ def test_vpn_nodes_and_saved_connection_survive_restart(tmp_path, loop):
     _run(loop, gw.shutdown())
 
 
+def test_vpn_nodes_survive_upgrade_from_065_layout(tmp_path, loop):
+    """A database written by 0.6.5 (hand-built old layout, WAL on) opens with this
+    version's migrations and still lists every VPN node, routing rule and setting."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.executescript("""
+        CREATE TABLE vpn_nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            protocol TEXT NOT NULL DEFAULT 'vless', raw_uri TEXT NOT NULL DEFAULT '',
+            config_json TEXT NOT NULL DEFAULT '{}', ping_ms REAL NOT NULL DEFAULT -1.0,
+            created_at REAL NOT NULL);
+        CREATE TABLE vpn_routing (target_type TEXT NOT NULL, target_id INTEGER NOT NULL,
+            route_vpn INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (target_type, target_id));
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    """)
+    for i in (1, 2, 3):
+        con.execute("INSERT INTO vpn_nodes (name, raw_uri, created_at) VALUES (?,?,?)",
+                    (f"node{i}", f"vless://u@h{i}.example:443", float(i)))
+    con.execute("INSERT INTO vpn_routing VALUES ('user', 7, 0)")
+    con.execute("INSERT INTO settings VALUES ('vpn_active_node_id', '2')")
+    con.commit()
+    con.close()
+    for _ in range(2):  # opening twice = restart after the upgrade
+        db = _db.Database(path)
+        _run(loop, db.connect())
+        assert [n.name for n in _run(loop, db.list_vpn_nodes())] == ["node1", "node2", "node3"]
+        assert _run(loop, db.get_setting("vpn_active_node_id", "")) == "2"
+        _run(loop, db.close())
+
+
 # -- bundle / dashboard-owned settings over restart ---------------------------
 
 

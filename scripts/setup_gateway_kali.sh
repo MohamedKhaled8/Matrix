@@ -47,6 +47,15 @@
 
 set -euo pipefail
 
+# `cmd | grep -q X` is NOT safe under `set -o pipefail`: grep -q exits at the
+# first match and `cmd` (ip, nmcli, printf ...) is killed by SIGPIPE when it
+# writes its next line, so the pipeline "fails" although the text is there.
+# `ip addr show` writes one line per address, and on a 1-vCPU box this lost
+# the race ~1 time in 8 ("interface ens33 does not carry 192.168.2.1 - WAN mode
+# is dead without it" with the address present). qgrep reads ALL its input, so
+# the writer never sees a closed pipe.
+qgrep() { grep "$@" >/dev/null; }
+
 # Distro helpers (apt / dnf / pacman): package names, installer, pppd path.
 _DISTRO_LIB="$(dirname "${BASH_SOURCE[0]}")/distro.sh"
 [ -f "$_DISTRO_LIB" ] || { echo "missing $_DISTRO_LIB (copy the whole scripts/ directory)" >&2; exit 1; }
@@ -202,7 +211,7 @@ nm_up_if_needed() {  # $1 profile, $2 snapshot taken BEFORE the changes, $3 fiel
     local after
     after="$(nm_snap "$1" "$3")"
     if [ -n "$2" ] && [ "$after" = "$2" ] \
-       && nmcli -t -g GENERAL.STATE con show "$1" 2>/dev/null | grep -qx activated; then
+       && nmcli -t -g GENERAL.STATE con show "$1" 2>/dev/null | qgrep -x activated; then
         log "   NetworkManager profile '$1' already correct and active - not re-activating it"
         return 0
     fi
@@ -477,12 +486,12 @@ GUI (address $CLIENT_IP/$LAN_CIDR), then re-run this script."
     # Make sure both addresses are live RIGHT NOW (NM may be mid-apply; an
     # ifupdown config only takes effect on ifup/reboot). Best-effort, idempotent.
     for addr in "$CLIENT_IP" "$LAN_IP"; do
-        ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $addr/" \
+        ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $addr/" \
             || ip addr add "$addr/$LAN_CIDR" dev "$LAN_IF" 2>/dev/null || true
     done
     # Verify the client subnet actually landed — the WAN topology is dead
     # without it (clients have no gateway to the box).
-    ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $CLIENT_IP/" \
+    ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $CLIENT_IP/" \
         || die "interface $LAN_IF does not carry $CLIENT_IP — the WAN-mode static-IP \
 setup failed. Set the $CLIENT_IP alias on $LAN_IF (NetworkManager GUI), then re-run."
 else
@@ -539,7 +548,7 @@ fi
 # Make sure BOTH addresses are live RIGHT NOW (NM may be mid-apply; an ifupdown
 # config only takes effect on ifup/reboot). Best-effort, idempotent.
 for addr in "$LAN_IP" "$CLIENT_IP"; do
-    ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $addr/" \
+    ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $addr/" \
         || ip addr add "$addr/$LAN_CIDR" dev "$LAN_IF" 2>/dev/null || true
 done
 # Verify the static addresses actually landed. A silent failure (NM profile not
@@ -547,7 +556,7 @@ done
 # laptop on router DHCP with NO client alias — the whole topology is dead and
 # the failure would only surface after the router's DHCP is disabled.
 for expect in "$LAN_IP" "$CLIENT_IP"; do
-    ip addr show "$LAN_IF" 2>/dev/null | grep -q "inet $expect/" \
+    ip addr show "$LAN_IF" 2>/dev/null | qgrep "inet $expect/" \
         || die "interface $LAN_IF does not carry $expect — the static-IP \
 setup failed. Check the NetworkManager connection for $LAN_IF, set the address \
 (and the $CLIENT_IP alias), then re-run this script."
@@ -581,7 +590,7 @@ if command -v nmcli >/dev/null 2>&1 && nmcli general status >/dev/null 2>&1; the
 else
     static_fallback ipv6
 fi
-ip -6 addr show "$LAN_IF" 2>/dev/null | grep -q "$ULA_GW/" \
+ip -6 addr show "$LAN_IF" 2>/dev/null | qgrep "$ULA_GW/" \
     || ip -6 addr add "$ULA_GW/64" dev "$LAN_IF" 2>/dev/null \
     || warn "could not add $ULA_GW/64 on $LAN_IF — clients will not get IPv6 (IPv4 is unaffected)"
 

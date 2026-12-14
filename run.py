@@ -69,6 +69,7 @@ from quota.upnp import (SETTING_KEY as UPNP_SETTING_KEY, UpnpContext,
 from quota.service import QuotaService
 from quota.uplinks import UplinkMonitor
 from quota.topology import (check_internet, check_internet_dns, detect_ppp,
+                            router_reachable,
                             diagnose_pppoe, ensure_ppp_peer_options, is_cgnat,
                             probe_router_internet, read_pppoe_journal,
                             restart_pppoe)
@@ -294,6 +295,12 @@ class Gateway:
         #: box's own internet is deliberately cut (``gw_blocked`` drops the TCP
         #: probe, but UDP 53 is exempted — see quota.topology.check_internet_dns).
         self.dns_probe = dns_probe or check_internet_dns
+        #: LAN mode, internet probe failed: does the router answer at all?
+        #: (quota.topology.router_reachable; injectable for tests)
+        self.router_ping: Callable[[str], bool] = router_reachable
+        #: VMware / VirtualBox / Hyper-V / real PC + Wi-Fi card: detected once,
+        #: so every network error can say what to do on THIS kind of machine.
+        self._platform: dict[str, object] | None = None
         self.database = _db.Database(cfg.db_path)
         self.service = QuotaService(self.database, timezone=cfg.timezone)
         self.holder = SnapshotHolder()
@@ -1292,7 +1299,21 @@ class Gateway:
         finally:
             self.firewall.set_topology_override(None)
 
-    async def _persist_lease(self, mac: str, ip: str) -> None:
+    async def _alert_new_device(self, mac: str, ip: str, hostname: str = "",
+                                source: str = "dhcp", state: str = "pending",
+                                just_registered: bool = False) -> None:
+        """Fire the new-device webhook alert (issue #132) without ever
+        disturbing the tick: the service applies the noise rules and the
+        delivery itself runs as a background task."""
+        try:
+            await self.service.notify_new_device(
+                mac, ip, hostname=hostname, source=source, state=state,
+                just_registered=just_registered)
+        except Exception:  # noqa: BLE001
+            log.exception("new-device alert failed for %s", mac)
+
+    async def _persist_lease(self, mac: str, ip: str,
+                             hostname: str = "") -> None:
         try:
             await self.database.upsert_lease(mac, ip, self.cfg.dhcp.lease_hours)
             # Auto-register unknown MACs so they appear in the dashboard. With
@@ -1339,6 +1360,8 @@ class Gateway:
                                 f"New connection refused at DHCP: {mac} "
                                 f"({ip}) — STOP NEW CONNECTIONS is on",
                                 "warn")
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked")
                         else:
                             # Fragment unavailable (no root / no dnsmasq
                             # dir): fall back to the legacy registered +
@@ -1353,6 +1376,9 @@ class Gateway:
                                 f"New connection blocked: {dev.mac} ({ip}) "
                                 f"— STOP NEW CONNECTIONS is on (DHCP "
                                 f"refusal unavailable)", "warn", dev.id)
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked",
+                                just_registered=True)
                     return
                 elif (await self.service.decline_random_macs()
                         and self.service.is_random_mac(mac)):
@@ -1373,6 +1399,8 @@ class Gateway:
                                 f"New connection refused at DHCP: {mac} "
                                 f"({ip}) — randomized (privacy) MAC declined",
                                 "warn")
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked")
                         else:
                             # Fragment unavailable (no root / no dnsmasq
                             # dir): fall back to the legacy registered +
@@ -1387,6 +1415,9 @@ class Gateway:
                                 f"New connection blocked: {dev.mac} ({ip}) — "
                                 f"randomized (privacy) MAC declined (DHCP "
                                 f"refusal unavailable)", "warn", dev.id)
+                            await self._alert_new_device(
+                                mac, ip, hostname, state="blocked",
+                                just_registered=True)
                     return
                 elif await self.service.is_guest_mode():
                     # Guest mode is active: new guest devices are registered in the
@@ -1415,6 +1446,10 @@ class Gateway:
                         await self.database.add_event(
                             f"New GUEST on network: {dev.mac} ({ip}) — "
                             "awaiting admin approval", "info", dev.id)
+                    await self._alert_new_device(
+                        mac, ip, hostname,
+                        state="blocked" if guest_limit_reached else "pending",
+                        just_registered=True)
                 else:
                     # Brand-new device: mint its user in the DISABLED
                     # onboarding lock — 0 GB, no auto share, kernel-cut until
@@ -1426,6 +1461,9 @@ class Gateway:
                         f"New device on network: {dev.mac} ({ip}) — "
                         f"quota unassigned (0 GB, awaiting admin)",
                         "info", dev.id)
+                    await self._alert_new_device(
+                        mac, ip, hostname, state="pending",
+                        just_registered=True)
                 # A brand-new device must receive its allowance BEFORE the
                 # next evaluate_blocks run, or allowances.get(mac) returns 0.0
                 # and the device is instantly blocked for "quota exceeded".
@@ -1475,7 +1513,7 @@ class Gateway:
             return
         await self._purge_phantom_devices()
         seen: set[str] = set()
-        candidates: dict[str, list[tuple[int, str]]] = {}
+        candidates: dict[str, list[tuple[int, str, str]]] = {}
         for line in text.splitlines():
             parts = line.split()
             # format: <expiry-epoch> <mac> <ip> [hostname] [clientid]
@@ -1491,7 +1529,8 @@ class Gateway:
                 expiry = int(parts[0])
             except ValueError:
                 expiry = 0
-            candidates.setdefault(mac, []).append((expiry, ip))
+            host = parts[3] if len(parts) > 3 and parts[3] != "*" else ""
+            candidates.setdefault(mac, []).append((expiry, ip, host))
         reserved: dict[str, list[str]] = {}
         if any(len(c) > 1 for c in candidates.values()):
             try:
@@ -1503,8 +1542,10 @@ class Gateway:
                 reserved = {}
         for mac, cands in candidates.items():
             seen.add(mac)
-            await self._persist_lease(
-                mac, self._pick_lease_ip(cands, reserved.get(mac.lower(), [])))
+            ip = self._pick_lease_ip(
+                [(e, i) for e, i, _h in cands], reserved.get(mac.lower(), []))
+            host = next((h for _e, i, h in cands if i == ip and h), "")
+            await self._persist_lease(mac, ip, host)
         # Prune DB bindings for MACs dnsmasq no longer knows about (their lease
         # expired and wasn't renewed). Guarded on `seen` being non-empty so a
         # transiently empty lease file (dnsmasq just restarted) never wipes
@@ -1784,6 +1825,8 @@ class Gateway:
                     f"but not a DHCP client (static IP / router-gateway "
                     f"bypass); {tail}",
                     "warning", None)
+                await self._alert_new_device(
+                    r.mac, r.ip, source="arp", state="unmanaged")
         self._known_rogue_macs = seen
 
     async def _sync_static_hosts(self) -> None:
@@ -3030,7 +3073,7 @@ class Gateway:
         if self._uplink_task is not None and not self._uplink_task.done():
             return
         cfg = await self.service.get_uplink_config()
-        if cfg["enabled"] or not self._uplink_started:
+        if cfg["enabled"] or not self._uplink_started or self.uplinks.error:
             self._uplink_started = True
             self._uplink_task = asyncio.create_task(self._uplink_loop())
 
@@ -3047,7 +3090,7 @@ class Gateway:
                 events = await asyncio.to_thread(self.uplinks.check_once, cfg, now_iso)
                 for text, level in events:
                     await self.database.add_event(text, level)
-                if not cfg["enabled"]:
+                if not cfg["enabled"] and not self.uplinks.error:
                     return
                 due = time.monotonic() + cfg["interval_s"]
             await asyncio.sleep(5)
@@ -3094,6 +3137,11 @@ class Gateway:
         await self._sync_dns_rules()
         return res
 
+    def _lan_interface(self) -> str:
+        """The client/LAN NIC (never a valid primary/backup uplink)."""
+        return ((getattr(self.cfg.shaping, "interface", "") or "").strip()
+                or (getattr(self.cfg.dhcp, "interface", "") or "").strip())
+
     async def _sync_guest_vlan(self) -> dict[str, object]:
         """Reconcile the guest VLAN with the saved config (also the API's
         immediate apply). Returns ``{ok, error}``."""
@@ -3107,8 +3155,17 @@ class Gateway:
         ok = await asyncio.to_thread(
             self.guest_vlan.apply, cfg,
             getattr(self.cfg.shaping, "interface", "") or "", self.cfg.web.port,
-            dns_servers)
+            self._guest_portal_port(), dns_servers)
         return {"ok": ok, "error": self.guest_vlan.last_error}
+
+    def _guest_portal_port(self) -> int:
+        """The plain-HTTP side door for pending guests (HTTPS mode only);
+        0 when there is none. Same condition as the listener in main()."""
+        web = self.cfg.web
+        port = int(getattr(web, "captive_http_port", 0) or 0)
+        if web.tls_certfile and web.tls_keyfile and port and port != web.port:
+            return port
+        return 0
 
     async def _sync_vpn_share(self) -> None:
         """Reconcile the VPN-share policy routing with the dashboard switch.
@@ -3497,6 +3554,23 @@ class Gateway:
             return False
         return True
 
+    async def _platform_info(self) -> dict[str, object]:
+        """Kind of machine (VMware/VirtualBox/Hyper-V/other VM/real PC) and
+        whether the LAN card is Wi-Fi. The machine kind is read once; the card
+        follows the live LAN selection."""
+        from quota.platform_info import card_is_wireless, detect_platform
+        if self._platform is None:
+            try:
+                self._platform = dict(await asyncio.to_thread(detect_platform))
+            except Exception:  # noqa: BLE001
+                self._platform = {"family": "pc", "virt": "", "product": ""}
+        card = (self._lan_selection.name if self._lan_selection is not None
+                else str(getattr(self.cfg.dhcp, "interface", "") or ""))
+        wan_card = str(getattr(self, "_wan_interface", "") or "") or card
+        return {**self._platform, "card": card,
+                "wireless": card_is_wireless(card),
+                "wan_card_wireless": card_is_wireless(wan_card)}
+
     async def _wan_status(self) -> dict[str, object]:
         """Live WAN-mode status for the dashboard/API (cheap, every 15 s tick).
 
@@ -3584,6 +3658,19 @@ class Gateway:
         # dot must never claim a path the clients can't use. Gate it on the link
         # so "ppp0 down" and "internet ● Online" can't coexist.
         out["internet"] = reachable and (effective != "wan" or out["ppp0"] == "up")
+        out["platform"] = await self._platform_info()
+        if effective != "wan" and not out["internet"]:
+            # "No internet" in LAN mode has two very different causes: the box
+            # cannot reach the router at all (cable, wrong card, a VM bridged to
+            # the wrong host adapter) or the router itself is offline. Say which.
+            router = str(getattr(self.cfg.dhcp, "router_ip", "") or
+                         getattr(self.cfg.dhcp, "lan_router_ip", "") or "")
+            try:
+                seen = bool(await asyncio.to_thread(self.router_ping, router))
+            except Exception:  # noqa: BLE001
+                seen = True   # unknown: keep the plain "router has no internet"
+            out["lan_diag"] = "router-ok-no-internet" if seen else "router-unreachable"
+            out["lan_router"] = router
         if effective == "wan":
             # WHICH stage is failing (link / auth / session / ip / internet) so
             # the WAN tab can say what to do instead of a generic "down".
@@ -3808,6 +3895,7 @@ def main() -> None:
                          dnslog_health_getter=gateway._dnslog_health,
                          wan_renew=gateway._renew_wan_ip,
                          uplink_status_getter=gateway.uplinks.status,
+                         lan_interface_getter=gateway._lan_interface,
                          guest_vlan_sync=gateway._sync_guest_vlan,
                          dns_mode_sync=gateway._apply_dns_mode_now,
                          lan_networks_getter=gateway._lan_networks,

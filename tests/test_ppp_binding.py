@@ -10,9 +10,11 @@ class FakeSystemd:
 
     def __call__(self, argv):
         self.calls.append(argv)
-        if argv[:2] == ["systemctl", "restart"] and self.fail_restart:
-            self.fail_restart = False
-            return 1, "restart failed"
+        if argv[:2] == ["systemctl", "start"] and self.fail_restart:
+            # both the start and its one retry fail
+            return 1, "start failed"
+        if argv[0] == "pgrep":
+            return 1, ""          # the old pppd is gone
         return 0, "active"
 
 
@@ -28,17 +30,23 @@ def test_updates_peer_and_unit_for_single_nic_wan(tmp_path):
     peer, service = _files(tmp_path)
     runner = FakeSystemd()
     assert reconcile_ppp_interface(wan_interface="enp10s0f1", run=runner,
-                                   peer_path=peer, service_path=service)
+                                   peer_path=peer, service_path=service,
+                                   settle_s=0, sleep=lambda _s: None)
     assert "\nenp10s0f1\n" in peer.read_text()
     assert "dial enp10s0f1 -> ppp0" in service.read_text()
     assert ["systemctl", "daemon-reload"] in runner.calls
-    assert ["systemctl", "restart", "quota-wan-ppp"] in runner.calls
+    # never an instant restart: stop, wait for pppd, settle, start
+    assert ["systemctl", "restart", "quota-wan-ppp"] not in runner.calls
+    stop = runner.calls.index(["systemctl", "stop", "quota-wan-ppp"])
+    start = runner.calls.index(["systemctl", "start", "quota-wan-ppp"])
+    assert stop < start
 
 
 def test_preserves_dedicated_wan_interface(tmp_path):
     peer, service = _files(tmp_path)
     assert reconcile_ppp_interface(wan_interface="enp2s0", run=FakeSystemd(),
-                                   peer_path=peer, service_path=service)
+                                   peer_path=peer, service_path=service,
+                                   settle_s=0, sleep=lambda _s: None)
     assert "\nenp2s0\n" in peer.read_text()
 
 
@@ -47,7 +55,8 @@ def test_restart_failure_restores_peer_and_unit(tmp_path):
     old_peer, old_service = peer.read_text(), service.read_text()
     runner = FakeSystemd(fail_restart=True)
     assert not reconcile_ppp_interface(wan_interface="enp10s0f1", run=runner,
-                                       peer_path=peer, service_path=service)
+                                       peer_path=peer, service_path=service,
+                                       settle_s=0, sleep=lambda _s: None)
     assert peer.read_text() == old_peer
     assert service.read_text() == old_service
 
@@ -55,11 +64,13 @@ def test_restart_failure_restores_peer_and_unit(tmp_path):
 def test_unit_description_is_rebranded_but_the_old_one_still_matches(tmp_path):
     peer, service = _files(tmp_path)
     assert reconcile_ppp_interface(wan_interface="enp10s0f1", run=FakeSystemd(),
-                                   peer_path=peer, service_path=service)
+                                   peer_path=peer, service_path=service,
+                                   settle_s=0, sleep=lambda _s: None)
     assert "Description=Netrex PPPoE WAN (dial enp10s0f1 -> ppp0)" in service.read_text()
     # an already-rebranded unit is updated in place too
     assert reconcile_ppp_interface(wan_interface="enp2s0", run=FakeSystemd(),
-                                   peer_path=peer, service_path=service)
+                                   peer_path=peer, service_path=service,
+                                   settle_s=0, sleep=lambda _s: None)
     assert "dial enp2s0 -> ppp0" in service.read_text()
 
 

@@ -197,7 +197,8 @@ def stubs(tmp_path):
 
 
 def _sh(env, body):
-    script = 'log(){ :; }; warn(){ :; }\n' + _setup_helpers() + "\n" + body
+    script = ('log(){ :; }; warn(){ :; }\nqgrep() { grep "$@" >/dev/null; }\n'
+              + _setup_helpers() + "\n" + body)
     return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
 
 

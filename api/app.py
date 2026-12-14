@@ -49,7 +49,8 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          FirewallBanRequest, FirewallConfigUpdate,
                          FirewallGeoUpdate, FirewallUnbanRequest,
                          UpnpConfigUpdate, UpnpRemove,
-                         DnsModeUpdate, GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
+                         DnsModeUpdate, AlertConfigUpdate, AlertTestRequest,
+                         GuestUpdate, GuestVlanUpdate, GuestVoucherCreate, GuestVoucherRedeem,
                          UplinkFailoverUpdate,
                          HistoryDelete,
                          LoginRequest, LoginSettingsUpdate, MacListsUpdate,
@@ -372,6 +373,7 @@ def create_app(
     dnslog_health_getter: Optional[Callable[[], dict]] = None,
     wan_renew: Optional[Callable[[], object]] = None,
     uplink_status_getter: Optional[Callable[[dict], dict]] = None,
+    lan_interface_getter: Optional[Callable[[], str]] = None,
     guest_vlan_sync: Optional[Callable[[], object]] = None,
     dns_mode_sync: Optional[Callable[[], object]] = None,
     lan_networks_getter: Optional[Callable[[], list[str]]] = None,
@@ -3656,8 +3658,33 @@ def create_app(
 
     @app.post("/api/network/uplinks", dependencies=[Depends(_require_auth)])
     async def set_uplinks(body: UplinkFailoverUpdate) -> dict[str, Any]:
+        import os
+        data = body.model_dump()
+        if data.get("enabled"):
+            # Reject names that cannot be an internet line on this box:
+            # virtual/LAN-side interfaces and names that do not exist
+            # (ppp* is allowed while the dial is down) — issue #127.
+            nics = _uplink_nics()
+            for key in ("backup_interface", "primary_interface"):
+                name = str(data.get(key) or "").strip()
+                if not name:
+                    continue
+                if name == "lo" or name.startswith(
+                        ("qvlan", "tun", "ifb", "docker", "veth")):
+                    raise HTTPException(
+                        400, f"{name} cannot be an internet line")
+                if nics and name not in nics and not name.startswith("ppp") \
+                        and not os.path.exists(f"/sys/class/net/{name}"):
+                    raise HTTPException(
+                        400, f"interface {name} does not exist on this gateway")
+        lan = ""
+        if lan_interface_getter:
+            try:
+                lan = lan_interface_getter() or ""
+            except Exception:  # noqa: BLE001 — validation aid, never fatal
+                lan = ""
         try:
-            await service.set_uplink_config(body.model_dump())
+            await service.set_uplink_config(data, lan)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         return await _uplink_payload()
@@ -3718,6 +3745,31 @@ def create_app(
             err = "" if res.get("ok") else str(res.get("error") or "apply failed")
             warns = list(res.get("warnings") or [])
         return await _dns_mode_payload(err, warns)
+
+    # -- New-device webhook alert (issue #132) ----------------------------------
+    # The URL is returned to the authenticated admin (it is their setting to
+    # edit) but never logged anywhere — see quota/alerts.py.
+
+    @app.get("/api/network/alerts", dependencies=[Depends(_require_auth)])
+    async def get_alerts() -> dict[str, Any]:
+        return await service.get_alert_config()
+
+    @app.post("/api/network/alerts", dependencies=[Depends(_require_auth)])
+    async def set_alerts(body: AlertConfigUpdate) -> dict[str, Any]:
+        try:
+            return await service.set_alert_config(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/network/alerts/test", dependencies=[Depends(_require_auth)])
+    async def test_alerts(body: AlertTestRequest) -> dict[str, Any]:
+        try:
+            ok, error = await service.send_test_alert(body.webhook_url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not ok:
+            raise HTTPException(502, error or "delivery failed")
+        return {"ok": True}
 
     # -- Guest vouchers --------------------------------------------------------
 

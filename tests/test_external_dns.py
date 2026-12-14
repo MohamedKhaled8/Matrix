@@ -126,10 +126,10 @@ def test_guest_vlan_follows_external_dns():
     assert "option:dns-server,10.255.1.1" in gv.dnsmasq_fragment(cfg)
     frag = gv.dnsmasq_fragment(cfg, ["192.168.2.2"])
     assert "option:dns-server,192.168.2.2" in frag
-    rules = gv.nft_ruleset(cfg, 8080, ["192.168.2.2"])
+    rules = gv.nft_ruleset(cfg, 8080, dns_servers=["192.168.2.2"])
     # the RFC1918 resolver is reachable on :53 only, before the isolation drop
     assert 'iifname "qvlan20" ip daddr 192.168.2.2 udp dport 53 accept' in rules
-    assert rules.index("daddr 192.168.2.2 udp") < rules.index("counter drop\n  }\n  chain input")
+    assert rules.index("daddr 192.168.2.2 udp") < rules.index("counter drop\n  }\n  chain dns_redirect")
     assert "192.168.2.2" not in gv.nft_ruleset(cfg, 8080)
 
 

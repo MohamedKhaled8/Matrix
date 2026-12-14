@@ -65,18 +65,33 @@ class FakeHost:
         self.up = set()                 # links currently up
         self.nft_ok = True              # False: `nft -f` is rejected
         self.del_ok = True              # False: `ip link del` fails
+        self.addrs = {}                 # link -> "gw/prefix"
+        self.parents = {}               # link -> parent card
 
     def __call__(self, argv):
         self.cmds.append(argv)
         if argv[:4] == ["ip", "-d", "-o", "link"]:
-            vid = self.links.get(argv[-1])
-            return (0, f"3: {argv[-1]}: vlan protocol 802.1Q id {vid}") if vid else (1, "")
+            name = argv[-1]
+            vid = self.links.get(name)
+            if not vid:
+                return 1, ""
+            flags = "BROADCAST,MULTICAST" + (",UP,LOWER_UP" if name in self.up else "")
+            return 0, (f"3: {name}@{self.parents.get(name, 'eth0')}: <{flags}> mtu 1500 "
+                       f"\\ vlan protocol 802.1Q id {vid}")
+        if argv[:4] == ["ip", "-o", "-4", "addr"]:
+            name = argv[-1]
+            return 0, f"3: {name} inet {self.addrs[name]} scope global {name}" if name in self.addrs else ""
+        if argv[:3] == ["ip", "addr", "flush"]:
+            self.addrs.pop(argv[-1], None)
+        if argv[:3] == ["ip", "addr", "add"]:
+            self.addrs[argv[-1]] = argv[3]
         if argv[:4] == ["ip", "-o", "link", "show"]:
             return 0, "\n".join(
                 f"{i + 3}: {name}@eth0: <BROADCAST,MULTICAST> mtu 1500"
                 for i, name in enumerate(sorted(self.links)))
         if argv[:3] == ["ip", "link", "add"]:
             self.links[argv[argv.index("name") + 1]] = int(argv[-1])
+            self.parents[argv[argv.index("name") + 1]] = argv[argv.index("link", 2) + 1]
         if argv[:3] == ["ip", "link", "del"]:
             if not self.del_ok:
                 return 1, "RTNETLINK answers: Operation not permitted"
@@ -229,3 +244,63 @@ def test_api_round_trip_and_device_membership(tmp_path):
         assert bad.status_code == 400 and "overlaps" in bad.text
         assert c.get("/api/network/guest-vlan").json()["gateway_ip"] == "10.255.1.1"
     _run(database.close())
+
+
+def test_ruleset_forces_guest_dns_and_blocks_more_ranges():
+    r = gv.nft_ruleset(_cfg(), 8080)
+    assert "type nat hook prerouting" in r
+    assert 'iifname "qvlan20" ip daddr != 10.255.1.1 udp dport 53 dnat ip to 10.255.1.1:53' in r
+    assert 'iifname "qvlan20" ip daddr != 10.255.1.1 tcp dport 53 dnat ip to 10.255.1.1:53' in r
+    for net in ("100.64.0.0/10", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"):
+        assert net in r
+
+
+def test_ruleset_opens_the_https_portal_port_only_when_there_is_one():
+    assert "tcp dport { 53, 8080 } accept" in gv.nft_ruleset(_cfg(), 8080)
+    assert "tcp dport { 53, 8080 } accept" in gv.nft_ruleset(_cfg(), 8080, 8080)
+    assert "tcp dport { 53, 8080, 8081 } accept" in gv.nft_ruleset(_cfg(), 8080, 8081)
+
+
+def test_portal_port_reaches_the_ruleset(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    assert m.apply(_cfg(), "eth0", 8080, 8081)
+    assert "8081" in (tmp_path / "g.nft").read_text()
+
+
+def test_missing_address_or_down_link_is_repaired(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    assert m.apply(_cfg(), "eth0", 8080)
+    host.addrs.clear()                       # address lost
+    assert m.apply(_cfg(), "eth0", 8080) and host.addrs == {"qvlan20": "10.255.1.1/24"}
+    host.up.clear()                          # link went down
+    assert m.apply(_cfg(), "eth0", 8080) and host.up == {"qvlan20"}
+
+
+def test_link_on_the_wrong_lan_card_is_rebuilt(tmp_path):
+    host = FakeHost()
+    m = _mgr(tmp_path, host)
+    assert m.apply(_cfg(), "eth0", 8080)
+    host.parents["qvlan20"] = "eth5"
+    assert m.apply(_cfg(), "eth0", 8080)
+    assert host.parents["qvlan20"] == "eth0" and host.table
+
+
+def test_dnsmasq_failure_is_not_retried_every_tick(tmp_path, monkeypatch):
+    host = FakeHost(dnsmasq_ok=False)
+    m = _mgr(tmp_path, host)
+    assert not m.apply(_cfg(), "eth0", 8080)
+    restarts = host.count(["systemctl", "restart", "dnsmasq"])
+    for _ in range(5):                        # following ticks: no more restarts
+        assert not m.apply(_cfg(), "eth0", 8080)
+    assert host.count(["systemctl", "restart", "dnsmasq"]) == restarts
+    host.dnsmasq_ok = True                    # a changed config retries at once
+    assert m.apply(_cfg(vlan_id=21), "eth0", 8080)
+    # and the same config retries after the wait
+    host2 = FakeHost(dnsmasq_ok=False)
+    m2 = _mgr(tmp_path, host2)
+    assert not m2.apply(_cfg(), "eth0", 8080)
+    host2.dnsmasq_ok = True
+    m2._dns_retry_at = 0.0
+    assert m2.apply(_cfg(), "eth0", 8080)
