@@ -372,6 +372,7 @@ def create_app(
     dnslog_health_getter: Optional[Callable[[], dict]] = None,
     wan_renew: Optional[Callable[[], object]] = None,
     uplink_status_getter: Optional[Callable[[dict], dict]] = None,
+    lan_interface_getter: Optional[Callable[[], str]] = None,
     guest_vlan_sync: Optional[Callable[[], object]] = None,
     lan_networks_getter: Optional[Callable[[], list[str]]] = None,
     shaping_state_getter: Optional[Callable[[], dict]] = None,
@@ -3655,8 +3656,33 @@ def create_app(
 
     @app.post("/api/network/uplinks", dependencies=[Depends(_require_auth)])
     async def set_uplinks(body: UplinkFailoverUpdate) -> dict[str, Any]:
+        import os
+        data = body.model_dump()
+        if data.get("enabled"):
+            # Reject names that cannot be an internet line on this box:
+            # virtual/LAN-side interfaces and names that do not exist
+            # (ppp* is allowed while the dial is down) — issue #127.
+            nics = _uplink_nics()
+            for key in ("backup_interface", "primary_interface"):
+                name = str(data.get(key) or "").strip()
+                if not name:
+                    continue
+                if name == "lo" or name.startswith(
+                        ("qvlan", "tun", "ifb", "docker", "veth")):
+                    raise HTTPException(
+                        400, f"{name} cannot be an internet line")
+                if nics and name not in nics and not name.startswith("ppp") \
+                        and not os.path.exists(f"/sys/class/net/{name}"):
+                    raise HTTPException(
+                        400, f"interface {name} does not exist on this gateway")
+        lan = ""
+        if lan_interface_getter:
+            try:
+                lan = lan_interface_getter() or ""
+            except Exception:  # noqa: BLE001 — validation aid, never fatal
+                lan = ""
         try:
-            await service.set_uplink_config(body.model_dump())
+            await service.set_uplink_config(data, lan)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         return await _uplink_payload()

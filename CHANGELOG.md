@@ -24,6 +24,11 @@ match it. Release notes are composed from a version's section below.)_
 - **`netrex-rescue lan` works even after `netrex-rescue full` went back to an older version.** Before, the command could disappear or fail in that case.
 - **Backup line health check is stricter.** A reply only counts when it is a real DNS answer to the question Netrex asked (matching id, no error). A login page or router answering with an error, or a stray packet, no longer makes a dead line look healthy. The check id is random now.
 - **The backup line card now says plainly that it is IPv4 only and that UPnP/port forwards do not follow the backup line.**
+- **Backup internet line: a new "Policy routing" option, EXPERIMENTAL and off by default.** With a PPPoE main line, the normal switch can fail: Netrex says it moved to the backup line while traffic still tries the dead main line. The new option (Network → backup line) switches with a separate routing table that works with any main line. It has not been tested on a real two-card box yet, so leave it off unless you can test it. When it is off, nothing changes. Netrex only ever removes routes and rules it created itself: a route of your own with the same number on another card (including the LAN card) is never touched.
+- **If the backup line itself fails while it is carrying your traffic and the main line is already back, traffic returns to the main line at once** instead of waiting out the full "wait before returning" delay with no internet.
+- **Turning the backup line off, or changing which network card it uses, no longer leaves old routing behind (Netrex's own only)** that could keep traffic pinned to the wrong line.
+- **If the gateway restarts while the main line is already down, the backup line can still take over** instead of waiting for the main line to come back once first.
+- **The LAN network card can no longer be picked as the main or backup internet line**, and a card name that does not exist on the gateway is refused with a clear message instead of failing silently later.
 
 ## [0.6.6] — 2026-12-13
 
