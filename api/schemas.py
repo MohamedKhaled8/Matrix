@@ -203,6 +203,7 @@ class UplinkFailoverUpdate(BaseModel):
     interval_s: int = 10
     fail_count: int = 3
     failback_delay_s: int = 60
+    policy_routing: bool = False
 
 class AlertConfigUpdate(BaseModel):
     """New-device webhook alert settings (validated by ``quota.alerts.normalize``)."""

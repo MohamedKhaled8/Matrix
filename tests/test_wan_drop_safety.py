@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash
 
 # Every external command the snippets call, recorded to $CALLS.
 STUBS = r'''
+qgrep() { grep "$@" >/dev/null; }
 log()  { :; }
 warn() { echo "WARN $*" >> "$CALLS"; }
 qm_pppd_bin() { echo /usr/sbin/pppd; }
@@ -201,7 +202,7 @@ def test_topology_never_instant_restarts_the_dial():
     body = text.split("_pppoe_wan() {", 1)[1].split("\n}\n", 1)[0]
     assert "systemctl stop quota-wan-ppp" in body
     assert 'pgrep -f "pppd call quota-wan"' in body
-    assert "maxseg size set rt mtu" in body and "grep -q" in body
+    assert "maxseg size set rt mtu" in body and "| qgrep" in body
 
 
 def test_failed_lan_switch_restores_wan_even_when_dial_was_disabled(tmp_path):
@@ -252,3 +253,35 @@ def test_dhcp_not_serving_the_card_still_fails(tmp_path):
     r = _run_dnsmasq_reload(tmp_path, f"UNCONN 0 0 0.0.0.0%eth1:67 0.0.0.0:* {_DNSMASQ}\n",
                             "interface=eth0\n")
     assert r.returncode != 0 and "not bound to eth0" in r.stderr
+
+
+# --- `cmd | grep -q` under pipefail (live box: "interface ens33 does not carry
+# 192.168.2.1 - WAN mode is dead without it" while the address WAS there) -------
+
+_PIPEFAIL_SCRIPTS = [TOPO, SETUP]
+
+
+def test_no_early_exit_grep_in_pipefail_scripts():
+    """grep -q exits at the first match; under pipefail the writer's SIGPIPE
+    then fails the whole check. `ip addr show` writes one line per address, so
+    on a 1-vCPU box this lost ~1 in 8 runs. The scripts use qgrep instead."""
+    import re
+    for path in _PIPEFAIL_SCRIPTS:
+        text = path.read_text(encoding="utf-8")
+        assert "set -euo pipefail" in text
+        assert 'qgrep() { grep "$@" >/dev/null; }' in text, path.name
+        bad = [ln for ln in text.splitlines()
+               if re.search(r"\|\s*grep -[A-Za-z]*q", ln) and not ln.lstrip().startswith("#")]
+        assert bad == [], (path.name, bad)
+    assert "| head -n 1)" not in TOPO.read_text(encoding="utf-8")
+
+
+def test_qgrep_survives_a_writer_that_keeps_writing_after_the_match():
+    """Deterministic version of the race: the match comes first, more output
+    follows after grep could have exited. grep -q fails, qgrep must not."""
+    writer = "{ echo 'inet 192.168.2.1/24'; sleep 0.3; echo 'inet 192.168.1.110/24'; }"
+    old = subprocess.run(["bash", "-c", f"set -o pipefail; {writer} | grep -q 'inet 192.168.2.1/'"])
+    new = subprocess.run(["bash", "-c", 'set -o pipefail; qgrep() { grep "$@" >/dev/null; }; '
+                          f"{writer} | qgrep 'inet 192.168.2.1/'"])
+    assert old.returncode != 0      # the bug this guards against
+    assert new.returncode == 0

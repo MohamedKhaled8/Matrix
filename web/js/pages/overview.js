@@ -7,6 +7,8 @@ import { lineChart, barChart, gauge } from "../components/chart.js";
 import { actions } from "../core/actions.js";
 import { toast } from "../components/toast.js";
 import { api } from "../core/api.js";
+import { setFocus } from "../core/focus.js";
+import { showSystemTab } from "./system.js";
 
 let chartTab = "speed", timer = null, loadingDaily = false, armedTop = 0;
 let netView = (() => { try { return localStorage.getItem("qm.ui.netview") === "lan" ? "lan" : "wan"; } catch { return "wan"; } })();
@@ -179,8 +181,20 @@ export default function overview(ctx) {
   const top = [...users].filter((u) => !u.protected).sort((a, c) => c.used_gb - a.used_gb).slice(0, 6);
 
   const feed = [];
-  const fi = (cls, ic, title, meta, acts) => h("div", { class: "feed-i" }, h("span", { class: "fi " + cls }, icon(ic, 18)), h("div", { class: "fb" }, h("b", {}, title), meta ? h("span", {}, meta) : null, acts ? h("div", { class: "fa" }, acts) : null));
-  if (d.internet === false) feed.push(fi("danger", "alert", t("feed.down"), t("feed.down.sub")));
+  // `to` = { href, focus?, tab? }: the whole card is a link (click / Enter / Space) and carries a small visible button, so the admin can act from here.
+  const fi = (cls, ic, title, meta, acts, to) => {
+    const go = () => { if (to.focus) setFocus(to.focus); if (to.tab) showSystemTab(to.tab); if (location.hash === to.href) ctx.touch?.(); else location.hash = to.href; };
+    const inner = (e) => e.target.closest("button, a, input");
+    return h("div", Object.assign({ class: "feed-i" + (to ? " go" : "") }, to ? {
+      role: "link", tabindex: "0", "aria-label": title,
+      onclick: (e) => { if (!inner(e)) go(); },
+      onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); go(); } },
+    } : {}),
+      h("span", { class: "fi " + cls }, icon(ic, 18)),
+      h("div", { class: "fb" }, h("b", {}, title), meta ? h("span", {}, meta) : null,
+        acts || to ? h("div", { class: "fa" }, acts, to ? h("button", { type: "button", class: "btn ghost sm", onclick: go }, t(to.label || "feed.open")) : null) : null));
+  };
+  if (d.internet === false) feed.push(fi("danger", "alert", t("feed.down"), t("feed.down.sub"), null, { href: "#/internet" }));
   // Who is this? Show every device's name, MAC, IP and vendor so the admin can tell exactly which device is asking in.
   const whoIs = (u) => (u.devices || []).length
     ? (u.devices || []).map((x) => h("div", { class: "mono", style: { "white-space": "normal", "word-break": "break-all" } },
@@ -189,12 +203,12 @@ export default function overview(ctx) {
   for (const u of users.filter((x) => x.block_state === "guest_pending"))
     feed.push(fi("", "userplus", `${u.name} ${t("feed.guest")}`, whoIs(u), [
       h("button", { class: "btn primary sm", onclick: act(() => actions.approveGuest(u.id)) }, t("dr.approve")),
-      h("button", { class: "btn ghost sm", onclick: act(() => actions.rejectGuest(u.id)) }, t("dr.reject"))]));
-  for (const r of d.rogue || []) feed.push(fi("warn", "alert", t("feed.rogue"), [iso(r.mac || ""), r.ip ? iso(r.ip) : "", r.vendor || ""].filter(Boolean).join(" · ")));
-  if (d.security?.default_password) feed.push(fi("warn", "lock", t("feed.defpw"), t("feed.defpw.sub")));
+      h("button", { class: "btn ghost sm", onclick: act(() => actions.rejectGuest(u.id)) }, t("dr.reject"))], { href: "#/people", label: "feed.open.people" }));
+  for (const r of d.rogue || []) feed.push(fi("warn", "alert", t("feed.rogue"), [iso(r.mac || ""), r.ip ? iso(r.ip) : "", r.vendor || ""].filter(Boolean).join(" · "), null, { href: "#/people", focus: "rogue:" + (r.mac || ""), label: "feed.open.people" }));
+  if (d.security?.default_password) feed.push(fi("warn", "lock", t("feed.defpw"), t("feed.defpw.sub"), null, { href: "#/system", tab: "account" }));
   if ((d.security?.attack_new || 0) > 5)
     feed.push(fi("danger", "shield", t("feed.attack"), `${num(d.security.attack_new, 0)} ${t("feed.attack.sub")}`, [
-      h("button", { class: "btn primary sm", onclick: act(() => api.post("/api/security/ack-attack")) }, t("feed.ack"))]));
+      h("button", { class: "btn primary sm", onclick: act(() => api.post("/api/security/ack-attack")) }, t("feed.ack"))], { href: "#/security" }));
 
   return h("div", { class: "page" }, h("div", { class: "grid" },
     hero(d, ctx), liveCard(ctx, ctx.live), tiles(d, users.flatMap((u) => u.devices || [])),

@@ -7,6 +7,7 @@ import { actions } from "../core/actions.js";
 import { toast } from "../components/toast.js";
 import { openAddUser, openAddDevice } from "../components/peopleDialogs.js";
 import { api } from "../core/api.js";
+import { activeFocus, consumeScroll } from "../core/focus.js";
 
 // VPN share state tags: none at all while the share is off (device.vpn_route === "").
 // Tone: through = ok, exempt = accent (the old "skips VPN" tag), down/outside = warn.
@@ -92,6 +93,8 @@ export default function people(ctx) {
   const seg = h("div", { class: "seg", role: "group" }, ["all", "online", "blocked", "guest"].map((f) =>
     h("button", { type: "button", class: filter === f ? "on" : "", "aria-pressed": String(filter === f), onclick: () => { filter = f; ctx.touch(); } }, t("pp.f." + f), h("em", {}, num(count(f), 0)))));
   fill();
+  const hl = activeFocus();
+  if (consumeScroll(hl)) requestAnimationFrame(() => { const el = document.querySelector(`[data-focus="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.focus({ preventScroll: true }); } });
   return h("div", { class: "page" },
     h("div", { class: "toolbar" }, h("label", { class: "search" }, icon("search", 18), input), seg,
       h("button", { type: "button", class: "btn primary sm", onclick: () => openAddUser(ctx.refresh) }, icon("userplus", 15), t("add.user")),
@@ -103,7 +106,7 @@ export default function people(ctx) {
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("pp.rogue")), h("span", { class: "sub" }, t("pp.rogue.d"))), chip("warn", `${num((d.rogue || []).length, 0)}`)),
       h("div", { class: "row-sw" }, h("div", {}, h("b", {}, t("pp.rogue.sw")), h("span", {}, t("pp.rogue.sw.d"))),
         sw(d.unmanaged_block !== false, t("pp.rogue.sw"), act(() => api.post("/api/unmanaged-policy", { enabled: d.unmanaged_block === false })))),
-      (d.rogue || []).map((r) => h("div", { class: "crow", style: { "grid-template-columns": "36px 1fr auto" } },
+      (d.rogue || []).map((r) => h("div", { class: "crow" + (hl === "rogue:" + (r.mac || "") ? " focus-hl" : ""), "data-focus": "rogue:" + (r.mac || ""), tabindex: "-1", style: { "grid-template-columns": "36px 1fr auto" } },
         h("span", { class: "d-ic" }, icon("alert", 16)),
         h("div", { class: "c-name" }, r.ip ? iso(r.ip) : "", h("span", { class: "mono" }, [iso(r.mac || ""), r.vendor && r.vendor !== "Unknown" ? r.vendor : ""].filter(Boolean).join(" · "))),
         chip(r.blocked ? "danger" : r.allowed ? "ok" : "warn", r.blocked ? t("pp.rogue.cut") : r.allowed ? t("pp.rogue.allowed") : t("pp.rogue.open")),

@@ -8,7 +8,33 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
-Added:
+### Changed
+- The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
+- **Every Internet-page error now says what to do on YOUR machine.** Netrex detects whether it runs on a real computer or inside VMware, VirtualBox, Hyper-V or another virtual machine, and whether its network card is Wi-Fi. When PPPoE gets no answer, when a LAN/WAN switch fails, or when the network card is missing, the message gives the steps for that setup: for VMware, which setting to change (Virtual Network Editor, bridge to the named card and never "Automatic", adapter Connected), and that PPPoE never works through a Wi-Fi bridge; for a real computer, the cable, the port light and the router's bridge mode. A failed switch shows one plain reason; the technical line is still there under "Details".
+- **Inside a virtual machine, the Internet page always says it must be bridged to a wired card.** Bridged over Wi-Fi, the VM itself has internet but the devices get none (in LAN and WAN mode); the page now says so up front.
+- **In LAN mode, "no internet" now tells two problems apart:** the router has no internet, or the gateway cannot reach the router at all (unplugged cable, wrong card, or a virtual machine bridged to the wrong adapter).
+
+### Fixed
+- The VPN page no longer says "No nodes yet" (or an empty routing list) when the list simply has not loaded yet, for example right after an update or restart. It shows a loading placeholder, or a clear error with a Retry button, and keeps trying by itself. Your saved VPN profiles were never deleted.
+- Collapsible sections (such as “Automatic renewal” and “Details and help”) no longer close by themselves a few seconds after you open them. The dashboard also keeps the scroll position of inner lists and the focused control when it refreshes.
+- **Switching between LAN and WAN mode sometimes failed for no reason** with "interface ... does not carry 192.168.2.1". The check itself was unreliable; the card was fine.
+- **The PPPoE test showed nothing** (no success, no failure) when the form had unsaved changes, which is always the case right after turning WAN mode on. The result now always shows.
+- **Loading spinners and the side menu flickered** as if the page reloaded every few seconds.
+- **PPPoE reconnects more reliably** after a restart of the box: the dial is stopped cleanly before it is started again.
+- **`netrex-rescue lan` works even after `netrex-rescue full` went back to an older version.** Before, the command could disappear or fail in that case.
+- **Backup line health check is stricter.** A reply only counts when it is a real DNS answer to the question Netrex asked (matching id, no error). A login page or router answering with an error, or a stray packet, no longer makes a dead line look healthy. The check id is random now.
+- **The backup line card now says plainly that it is IPv4 only and that UPnP/port forwards do not follow the backup line.**
+- **Backup internet line: a new "Policy routing" option, EXPERIMENTAL and off by default.** With a PPPoE main line, the normal switch can fail: Netrex says it moved to the backup line while traffic still tries the dead main line. The new option (Network → backup line) switches with a separate routing table that works with any main line. It has not been tested on a real two-card box yet, so leave it off unless you can test it. When it is off, nothing changes. Netrex only ever removes routes and rules it created itself: a route of your own with the same number on another card (including the LAN card) is never touched.
+- **If the backup line itself fails while it is carrying your traffic and the main line is already back, traffic returns to the main line at once** instead of waiting out the full "wait before returning" delay with no internet.
+- **Turning the backup line off, or changing which network card it uses, no longer leaves old routing behind (Netrex's own only)** that could keep traffic pinned to the wrong line.
+- **If the gateway restarts while the main line is already down, the backup line can still take over** instead of waiting for the main line to come back once first.
+- **The LAN network card can no longer be picked as the main or backup internet line**, and a card name that does not exist on the gateway is refused with a clear message instead of failing silently later.
+- **Guest network: guests are now always sent to the gateway's DNS.** Before, a guest could use any DNS server (8.8.8.8, DoT/DoH aside) and skip domain blocking, per-device DNS rules and browsing history. Queries to other DNS servers are now redirected to the gateway, like for the normal LAN.
+- **Guest network with HTTPS: the "waiting for approval" page can be reached.** The plain-HTTP side door that pending guests are sent to was blocked by the guest firewall.
+- **Guest network blocks more places a guest has no business reaching:** the shared address range used by Tailscale and ISP networks (100.64.0.0/10), multicast and reserved addresses, and other special ranges, besides the private LAN ranges.
+- **Guest network repairs itself:** if the guest interface loses its address, goes down or sits on the wrong LAN card, Netrex fixes it on the next check instead of reporting it healthy. If the DHCP/DNS service refuses the guest settings, Netrex no longer restarts it every 15 seconds; it waits five minutes (or until you change the settings).
+
+### Added
 - **Get a message when an unknown device joins your network.** Under **Network → New-device alert** you can enter a webhook address (ntfy, a Telegram bot, Home Assistant and similar services all accept one). Netrex then sends one message the first time it ever sees a device — including a static-IP device that never asks for an address — with its MAC, IP, name and maker when known. It alerts once per device only: known devices, guest-voucher devices and guest-network guests never trigger it, and restarts do not repeat it. A **Send test** button checks your address before you rely on it, failures are noted in the Activity log, and your webhook address is never written to any log.
 
 ## [0.6.6] — 2026-12-13
