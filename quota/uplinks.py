@@ -44,6 +44,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 import struct
@@ -91,6 +92,23 @@ def _default_run(argv: list[str]) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or proc.stderr or "")
 
 
+def _probe_query() -> tuple[int, bytes]:
+    txid = int.from_bytes(os.urandom(2), "big")
+    header = struct.pack(">HHHHHH", txid, 0x0100, 1, 0, 0, 0)
+    question = b"\x07example\x03com\x00" + struct.pack(">HH", 1, 1)
+    return txid, header + question
+
+
+def valid_probe_reply(txid: int, data: bytes) -> bool:
+    """A reply counts as proof of health only when it is a DNS *response*
+    to OUR query (same id) with RCODE 0. A captive portal answering
+    SERVFAIL/REFUSED, a stray packet or a spoofed blind reply does not."""
+    if len(data) < 12:
+        return False
+    rid, flags = struct.unpack(">HH", data[:4])
+    return rid == txid and bool(flags & 0x8000) and (flags & 0x000F) == 0
+
+
 def dns_probe_via(iface: str, hosts: list[str], timeout: float) -> bool:
     """True when ANY host answers a DNS query sent out of ``iface``."""
     for host in hosts:
@@ -98,11 +116,15 @@ def dns_probe_via(iface: str, hosts: list[str], timeout: float) -> bool:
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface.encode())
             sock.settimeout(timeout)
-            header = struct.pack(">HHHHHH", 0x7B1D, 0x0100, 1, 0, 0, 0)
-            question = b"\x07example\x03com\x00" + struct.pack(">HH", 1, 1)
-            sock.sendto(header + question, (host, 53))
-            sock.recvfrom(512)
-            return True
+            txid, packet = _probe_query()
+            sock.sendto(packet, (host, 53))
+            deadline = time.monotonic() + timeout
+            while True:
+                data, addr = sock.recvfrom(512)
+                if addr[0] == host and valid_probe_reply(txid, data):
+                    return True
+                if time.monotonic() >= deadline:
+                    break
         except OSError:
             continue
         finally:

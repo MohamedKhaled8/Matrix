@@ -452,3 +452,18 @@ def test_api_round_trip(tmp_path):
                                 "backup_interface": "nosuchnic0"}).status_code == 400
         assert c.get("/api/network/uplinks").json()["backup_interface"] == nic
     _run(database.close())
+
+
+def test_probe_reply_must_answer_our_query_with_rcode_0():
+    import struct
+    ok = struct.pack(">HHHHHH", 0x1234, 0x8180, 1, 1, 0, 0)
+    assert up.valid_probe_reply(0x1234, ok)
+    assert not up.valid_probe_reply(0x9999, ok)                           # other id
+    assert not up.valid_probe_reply(0x1234, struct.pack(">HHHHHH", 0x1234, 0x8182, 1, 0, 0, 0))   # SERVFAIL
+    assert not up.valid_probe_reply(0x1234, struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0))   # a query, not a reply
+    assert not up.valid_probe_reply(0x1234, b"junk")
+
+
+def test_probe_query_ids_are_random():
+    ids = {up._probe_query()[0] for _ in range(20)}
+    assert len(ids) > 1
