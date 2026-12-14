@@ -106,6 +106,10 @@
 .c-num{display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-2);gap:8px;white-space:nowrap}
 .c-num b{color:var(--text);font-weight:600}
 .feed{display:flex;flex-direction:column;gap:6px}
+.feed-i.go{cursor:pointer;transition:border-color .15s,background .15s}
+.feed-i.go:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.feed-i.go:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.focus-hl{outline:2px solid var(--warn);outline-offset:-2px;background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .feed-i{display:flex;gap:13px;padding:13px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line)}
 .fi{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--accent-soft);color:var(--accent)}
 .fi.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
