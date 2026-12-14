@@ -77,9 +77,12 @@ async function track(ctx, target) {
 }
 const spin = () => h("span", { class: "spin", "aria-hidden": "true" });
 
-// ONE status message for the whole line. Priority: a running switch, a failed switch, an unapplied edit, a test,
-// the live diagnosis, a bad LAN binding, then plain online/offline. Each state carries at most one reason and one
-// "what to do" line, so the page never stacks several warning boxes.
+// ONE status message for the whole line. Priority: a running switch, a test the admin just started (or its result),
+// a failed switch, an unapplied edit, the live diagnosis, a bad LAN binding, then plain online/offline. Each state
+// carries at most one reason and one "what to do" line, so the page never stacks several warning boxes.
+// The test sits ABOVE "unapplied edit": testing new credentials always means the form is edited (the switch was just
+// turned on, or a password typed), so below it the result was never shown at all (a live box report: "the test says
+// nothing, not success, not failure"). Editing a field again clears the old result.
 export function lineStatus(m) {
   const { p, applying, testing, msg, applyError, dirty, restarting, diag, bindingBad, bindingText, desired, live, linkUp, internet } = m;
   if (p) {
@@ -89,10 +92,11 @@ export function lineStatus(m) {
       reason: p.fail ? t(p.fail) : "", todo: p.fail ? t("ln.todo.retry") : "" };
   }
   if (applying || restarting) return { tone: "info", busy: true, head: t("ln.s.restart") };
+  if (testing) return { tone: "info", busy: true, head: t("ln.s.testing") };
+  if (msg) return { tone: msg.ok ? "ok" : msg.ok === false ? "warn" : "info", head: msg.ok ? t("ln.s.testok") : t("ln.s.testbad"), reason: msg.text, mono: true, raw: msg.raw,
+    todo: dirty ? t("ln.todo.dirty") : "" };
   if (applyError) return { tone: "warn", head: t("ln.s.applyfail"), reason: applyError, mono: true, todo: t("ln.todo.applyfail") };
   if (dirty) return { tone: "info", head: t("ln.s.dirty"), todo: t("ln.todo.dirty") };
-  if (testing) return { tone: "info", busy: true, head: t("ln.s.testing") };
-  if (msg) return { tone: msg.ok ? "ok" : msg.ok === false ? "warn" : "info", head: msg.ok ? t("ln.s.testok") : t("ln.s.testbad"), reason: msg.text, mono: true, raw: msg.raw };
   if (bindingBad) return { tone: "warn", head: t("ln.s.binding"), reason: bindingText, todo: t("ln.todo.binding") };
   if (desired && live) {
     if (linkUp && internet === true) return { tone: "ok", head: t("ln.s.online.wan") };
@@ -204,9 +208,9 @@ export default function wanCard(ctx) {
     on ? h("div", { style: { display: "flex", "flex-direction": "column", gap: "12px", "margin-top": "6px" } },
       h("p", { class: "sub" }, t("wan.creds.d")),
       h("div", { class: "form-row" },
-        field(t("wan.user"), h("input", { class: "input ltr", value: s.user, placeholder: "user@isp", spellcheck: "false", autocomplete: "username", oninput: (e) => { s.user = e.target.value; s.dirty = true; } })),
-        field(t("wan.pass"), h("input", { class: "input ltr", type: "password", value: s.pass, autocomplete: "new-password", placeholder: s.hasPass ? t("wan.pass.stored") : t("wan.pass.enter"), oninput: (e) => { s.pass = e.target.value; s.dirty = true; } }))),
-      field(t("wan.if"), h("input", { class: "input ltr", value: s.wanIf, placeholder: "eth1", spellcheck: "false", oninput: (e) => { s.wanIf = e.target.value; s.dirty = true; } }), t("wan.if.h")),
+        field(t("wan.user"), h("input", { class: "input ltr", value: s.user, placeholder: "user@isp", spellcheck: "false", autocomplete: "username", oninput: (e) => { s.user = e.target.value; s.dirty = true; s.msg = null; } })),
+        field(t("wan.pass"), h("input", { class: "input ltr", type: "password", value: s.pass, autocomplete: "new-password", placeholder: s.hasPass ? t("wan.pass.stored") : t("wan.pass.enter"), oninput: (e) => { s.pass = e.target.value; s.dirty = true; s.msg = null; } }))),
+      field(t("wan.if"), h("input", { class: "input ltr", value: s.wanIf, placeholder: "eth1", spellcheck: "false", oninput: (e) => { s.wanIf = e.target.value; s.dirty = true; s.msg = null; } }), t("wan.if.h")),
       h("div", {}, h("button", { type: "button", class: "btn ghost sm", disabled: s.testing || working, onclick: runTest }, s.testing ? t("wan.t.running") : t("wan.t.btn")),
         h("span", { class: "sub", style: { "margin-inline-start": "10px" } }, t("wan.t.h")))) : null,
     h("div", { class: "fa", style: { "margin-top": "14px" } }, action, cancel),

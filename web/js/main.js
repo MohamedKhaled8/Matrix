@@ -165,7 +165,9 @@ function renderShell() {
   const du = s.dashboard;
   const sub = route.id === "people" ? (du ? `${num(du.users.filter((u) => !u.protected).length, 0)} ${t("sub.people")}` : "") : t(({ overview: "sub.overview", system: "sub.system", vpn: "sub.vpn", quota: "sub.quota", network: "sub.network", internet: "sub.internet", security: "sub.security", insights: "sub.insights", share: "sub.share", migration: "sub.migration" })[route.id] || "");
   const setLangTo = (l) => { setPref("lang", l); rerender(true); };
-  mount(document.getElementById("root"), h("div", { class: "shell" + (s.navOpen ? " nav-open" : "") + (getPrefs().rail ? " rail" : "") },
+  const root = document.getElementById("root");
+  const keep = captureScroll(root), oldSide = root.querySelector(".side");
+  const shell = h("div", { class: "shell" + (s.navOpen ? " nav-open" : "") + (getPrefs().rail ? " rail" : "") },
     sidebar(s), h("div", { class: "nav-scrim", onclick: () => store.set({ navOpen: false }) }),
     h("main", { class: "main", id: "content" },
       h("header", { class: "top" },
@@ -177,7 +179,25 @@ function renderShell() {
             h("button", { type: "button", class: lang === "en" ? "on" : "", "aria-pressed": String(lang === "en"), onclick: () => setLangTo("en") }, "EN")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), title: t(privacyHidden() ? "common.priv.show" : "common.priv.hide"), "aria-pressed": String(!privacyHidden()), onclick: () => { setPrivacyHidden(!privacyHidden()); rerender(); } }, icon(privacyHidden() ? "eyeoff" : "eye")),
           h("button", { type: "button", class: "icon-btn", "aria-label": t("common.theme"), title: t("common.theme"), onclick: () => { setPref("theme", dark ? "light" : "dark"); rerender(true); } }, icon(dark ? "sun" : "moon")))),
-      updateBanner(ctx), page)));
+      updateBanner(ctx), page));
+  // The sidebar is the same on almost every redraw (live snapshots arrive every few seconds): keep the node that
+  // is already on screen, so its scrollbar and scroll position do not flicker / jump back to the top.
+  const newSide = shell.querySelector(".side");
+  if (oldSide && newSide && oldSide.outerHTML === newSide.outerHTML) newSide.replaceWith(oldSide);
+  mount(root, shell);
+  restoreScroll(root, keep);
+}
+// Inner scroll areas (sidebar, logs, lists) are rebuilt on every redraw and would jump back to the top; remember
+// where each one was (by its position among the scrollable elements of the same class) and put it back.
+const SCROLLERS = ".side, .dr-body, .live-body, pre.logs, pre.wan-msg, .table-wrap, .scroll";
+function captureScroll(root) {
+  const out = new Map();
+  root.querySelectorAll(SCROLLERS).forEach((el, i) => { if (el.scrollTop || el.scrollLeft) out.set(el.className + "#" + i, [el.scrollTop, el.scrollLeft]); });
+  return out;
+}
+function restoreScroll(root, keep) {
+  if (!keep.size) return;
+  root.querySelectorAll(SCROLLERS).forEach((el, i) => { const v = keep.get(el.className + "#" + i); if (v && (el.scrollTop !== v[0] || el.scrollLeft !== v[1])) { el.scrollTop = v[0]; el.scrollLeft = v[1]; } });
 }
 function rerender(full) { if (full) { setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
 

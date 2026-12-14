@@ -645,6 +645,11 @@ def test_wan_status_message_priorities():
         ({"applyError": "boom", "dirty": True}, "warn", "ln.s.applyfail"),
         ({"bindingBad": True, "desired": False, "live": False}, "warn", "ln.s.binding"),
         ({"restarting": True}, "info", "ln.s.restart"),
+        # a PPPoE test always runs with an edited form (switch just turned on / password typed):
+        # its progress and its result must win over "unapplied edit", or the admin sees nothing
+        ({"testing": True, "dirty": True, "desired": False, "live": False}, "info", "ln.s.testing"),
+        ({"msg": {"ok": False, "text": "x"}, "dirty": True, "desired": False, "live": False}, "warn", "ln.s.testbad"),
+        ({"msg": {"ok": True, "text": "x"}, "applyError": "old", "dirty": True}, "ok", "ln.s.testok"),
     ]
     script = "const t=(k)=>k;\n" + fn + "\n" + "\n".join(
         f"{{const r=lineStatus({json.dumps({**base, **c})});console.log(r.tone+' '+r.head+' '+!!r.todo);}}"
