@@ -10,6 +10,7 @@ match it. Release notes are composed from a version's section below.)_
 
 Changed:
 - **Every Internet-page error now says what to do on YOUR machine.** Netrex detects whether it runs on a real computer or inside VMware, VirtualBox, Hyper-V or another virtual machine, and whether its network card is Wi-Fi. When PPPoE gets no answer, when a LAN/WAN switch fails, or when the network card is missing, the message gives the steps for that setup: for VMware, which setting to change (Virtual Network Editor, bridge to the named card and never "Automatic", adapter Connected), and that PPPoE never works through a Wi-Fi bridge; for a real computer, the cable, the port light and the router's bridge mode. A failed switch shows one plain reason; the technical line is still there under "Details".
+- **Inside a virtual machine, the Internet page always says it must be bridged to a wired card.** Bridged over Wi-Fi, the VM itself has internet but the devices get none (in LAN and WAN mode); the page now says so up front.
 - **In LAN mode, "no internet" now tells two problems apart:** the router has no internet, or the gateway cannot reach the router at all (unplugged cable, wrong card, or a virtual machine bridged to the wrong adapter).
 
 Fixed:
