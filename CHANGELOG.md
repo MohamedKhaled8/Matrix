@@ -15,6 +15,9 @@ match it. Release notes are composed from a version's section below.)_
 - **In LAN mode, "no internet" now tells two problems apart:** the router has no internet, or the gateway cannot reach the router at all (unplugged cable, wrong card, or a virtual machine bridged to the wrong adapter).
 
 ### Fixed
+- **The "Test connection" button on the Internet page could break the line it was testing.** Pressing it while the box was already dialed (or dialing) deleted the saved PPPoE user/password files. Everything kept working until the next drop or restart, and then the box could not log in again ("authentication failed") until WAN mode was applied again. The saved login is now left alone.
+- **A wrong PPPoE password is now reported as a wrong password.** After two failed logins in a row the page blamed "another device dialing the same account" (flapping) instead. The refused-login message now wins whenever it is the latest thing in the log.
+- **The PPPoE test names the real cause when the ISP says the account is already in use** ("Reject by concurrency control") instead of telling you the password is wrong.
 - The VPN page no longer says "No nodes yet" (or an empty routing list) when the list simply has not loaded yet, for example right after an update or restart. It shows a loading placeholder, or a clear error with a Retry button, and keeps trying by itself. Your saved VPN profiles were never deleted.
 - Collapsible sections (such as “Automatic renewal” and “Details and help”) no longer close by themselves a few seconds after you open them. The dashboard also keeps the scroll position of inner lists and the focused control when it refreshes.
 - **Switching between LAN and WAN mode sometimes failed for no reason** with "interface ... does not carry 192.168.2.1". The check itself was unreliable; the card was fine.

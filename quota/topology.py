@@ -281,6 +281,11 @@ def restart_pppoe(interface: str = "ppp0",
 PPPD_EXIT_WAIT_S = 15
 
 
+_AUTH_FAIL_NEEDLES = ("authentication failed", "peer refused to authenticate",
+                      "auth failed", "failed to authenticate",
+                      "chap authentication failed", "pap authentication failed")
+
+
 def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
                    journal: str = "",
                    router_online: bool = False) -> dict[str, str]:
@@ -309,6 +314,21 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
                 return ln[-200:]
         return ""
 
+    # A refused username/password ALSO logs "Connection terminated." on every
+    # retry, so after two redials the hang-up counter below would call it
+    # "flapping" (another dialer on the account) and hide the real cause. When
+    # the newest auth event in the log is a refusal (no later "succeeded" or
+    # address line), the credentials are the problem: say so.
+    if not (link_up and ppp_ip and internet):
+        fail_at = ok_at = -1
+        for i, lw in enumerate(low):
+            if any(n in lw for n in _AUTH_FAIL_NEEDLES):
+                fail_at = i
+            elif "authentication succeeded" in lw or re.search(r"local\s+ip address", lw):
+                ok_at = i
+        if fail_at > ok_at:
+            return {"stage": "auth", "code": "auth-failed",
+                    "detail": lines[fail_at][-200:]}
     # The ISP keeps hanging the session up and the dial re-connects over and
     # over (live box: connected, "Modem hangup" 30 s later, new session). That
     # is almost always a second dialer on the same username (the router not in
@@ -329,9 +349,7 @@ def diagnose_pppoe(link_up: bool, ppp_ip: str, internet: bool,
         return {"stage": "internet", "code": "no-internet", "detail": ppp_ip}
     if link_up and is_cgnat(ppp_ip):
         return {"stage": "ip", "code": "cgnat", "detail": ppp_ip}
-    d = last("authentication failed", "peer refused to authenticate",
-             "auth failed", "failed to authenticate", "chap authentication failed",
-             "pap authentication failed")
+    d = last(*_AUTH_FAIL_NEEDLES)
     if d:
         return {"stage": "auth", "code": "auth-failed", "detail": d}
     d = last("timeout waiting for pado", "no response to padi",

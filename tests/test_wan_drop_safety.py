@@ -285,3 +285,48 @@ def test_qgrep_survives_a_writer_that_keeps_writing_after_the_match():
                           f"{writer} | qgrep 'inet 192.168.2.1/'"])
     assert old.returncode != 0      # the bug this guards against
     assert new.returncode == 0
+
+
+# -- lab findings (Dec 2026, WAN lab on main) ---------------------------------
+
+def _pppoe_test_script() -> str:
+    from pathlib import Path
+    return (Path(__file__).resolve().parent.parent / "scripts" / "test_pppoe.sh"
+            ).read_text(encoding="utf-8")
+
+
+def test_pppoe_test_never_deletes_the_live_dials_secrets():
+    """Pressing "Test" while the box's own dial runs (the 'reused' and
+    'still-dialing' early returns) fired the EXIT trap, which removed the REAL
+    /etc/ppp/chap-secrets + pap-secrets: the next redial then failed auth."""
+    text = _pppoe_test_script()
+    cleanup = text[text.index("cleanup() {"):text.index("trap cleanup EXIT")]
+    assert 'SECRETS_TOUCHED" = 1' in cleanup
+    # the flag is raised only at the point the secrets are about to be replaced
+    assert text.index("SECRETS_TOUCHED=1") > text.index("BOX_DIALING=1")
+    assert text.index("SECRETS_TOUCHED=1") < text.index('cp -a /etc/ppp/chap-secrets')
+    # and every secrets restore/removal sits inside that guard
+    guard = cleanup.index('SECRETS_TOUCHED" = 1')
+    assert cleanup.index("rm -f /etc/ppp/chap-secrets") > guard
+    assert cleanup.index("rm -f /etc/ppp/pap-secrets") > guard
+
+
+def test_pppoe_test_reports_concurrency_before_generic_auth_failure():
+    text = _pppoe_test_script()
+    assert text.index("RESULT=concurrent-session") < text.index("RESULT=auth-failed")
+
+
+def test_wrong_password_is_auth_failed_even_after_several_redials():
+    """Every refused login also logs 'Connection terminated.', so after two
+    redials the hang-up counter called it 'flapping' and hid the real cause."""
+    from quota.topology import diagnose_pppoe
+    block = ("PPP session is 7\nCHAP authentication failed\n"
+             "Connection terminated.\n")
+    d = diagnose_pppoe(False, "", False, block * 4)
+    assert (d["stage"], d["code"]) == ("auth", "auth-failed")
+    # once a login worked afterwards the old refusal no longer wins
+    ok_then_hangups = (block + "CHAP authentication succeeded\n"
+                       "local  IP address 10.1.2.3\n"
+                       "Modem hangup\nConnection terminated.\n"
+                       "Modem hangup\nConnection terminated.\n")
+    assert diagnose_pppoe(False, "", False, ok_then_hangups)["code"] == "flapping"
