@@ -29,6 +29,10 @@ match it. Release notes are composed from a version's section below.)_
 - **Turning the backup line off, or changing which network card it uses, no longer leaves old routing behind (Netrex's own only)** that could keep traffic pinned to the wrong line.
 - **If the gateway restarts while the main line is already down, the backup line can still take over** instead of waiting for the main line to come back once first.
 - **The LAN network card can no longer be picked as the main or backup internet line**, and a card name that does not exist on the gateway is refused with a clear message instead of failing silently later.
+- **Guest network: guests are now always sent to the gateway's DNS.** Before, a guest could use any DNS server (8.8.8.8, DoT/DoH aside) and skip domain blocking, per-device DNS rules and browsing history. Queries to other DNS servers are now redirected to the gateway, like for the normal LAN.
+- **Guest network with HTTPS: the "waiting for approval" page can be reached.** The plain-HTTP side door that pending guests are sent to was blocked by the guest firewall.
+- **Guest network blocks more places a guest has no business reaching:** the shared address range used by Tailscale and ISP networks (100.64.0.0/10), multicast and reserved addresses, and other special ranges, besides the private LAN ranges.
+- **Guest network repairs itself:** if the guest interface loses its address, goes down or sits on the wrong LAN card, Netrex fixes it on the next check instead of reporting it healthy. If the DHCP/DNS service refuses the guest settings, Netrex no longer restarts it every 15 seconds; it waits five minutes (or until you change the settings).
 
 ## [0.6.6] — 2026-12-13
 
