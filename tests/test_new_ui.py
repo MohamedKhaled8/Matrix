@@ -685,6 +685,10 @@ def test_wan_status_message_priorities():
     assert af("pppd not found: install the 'ppp' package").startswith("ln.af.noppp|ln.todo.applyfail|")
     assert af("change the default admin password before enabling Strong WAN mode").startswith("ln.af.password|")
     assert af("weird").endswith("|weird")
+    # a gateway VM always carries the "bridge to a WIRED card" note (over a Wi-Fi bridge the VM has internet and the
+    # devices have none: a live box), a real PC never does
+    assert "vmBridgeNote(w.platform)" in src
+    assert re.search(r'export function vmBridgeNote.*?"pf\.vmbridge\." \+ fam', src, re.S)
 
 
 

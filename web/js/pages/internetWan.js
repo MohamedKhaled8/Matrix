@@ -101,6 +101,13 @@ async function track(ctx, target) {
 const spin = () => h("span", { class: "spin", "aria-hidden": "true" });
 // WAN mode needs a WIRED card that reaches the modem/router. Say it up front on a VM (bridged virtual card, never
 // over Wi-Fi) and on a PC whose card is Wi-Fi, instead of letting the dial fail with "no PPPoE server".
+// A gateway VM must be bridged to a WIRED host card. Over a Wi-Fi bridge the VM itself gets internet, but the
+// hypervisor only hands it frames addressed to its own IP, so it can never forward for the devices (LAN or WAN mode).
+// A live box: "internet works on the VM but not on the devices". The VM cannot see the host's card, so say it always.
+export function vmBridgeNote(pf) {
+  const fam = pf && pf.family;
+  return ["vmware", "virtualbox", "hyperv", "vm"].includes(fam) ? h("p", { class: "sub", role: "note" }, t("pf.vmbridge." + fam)) : null;
+}
 function pfNote(pf) {
   const fam = (pf && pf.family) || "pc";
   const key = ["vmware", "virtualbox", "hyperv", "vm"].includes(fam) ? "pf.wanneeds." + fam : pf && pf.wan_card_wireless ? "pf.wanneeds.pc.wifi" : "";
@@ -246,6 +253,7 @@ export default function wanCard(ctx) {
     h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("wan.title")), h("span", { class: "sub" }, t("wan.sub"))),
       chip(chipTone, live ? "WAN" : "LAN")),
     statusBox(st),
+    vmBridgeNote(w.platform),
     h("div", { class: "row-sw", style: { padding: "10px 0" } }, h("div", {}, h("b", {}, t("wan.mode")), h("span", {}, t("wan.mode.d"))),
       sw(on, t("wan.mode"), () => { s.on = !s.on; s.dirty = s.on !== desired; s.armed = ""; s.msg = null; s.applyError = ""; ctx.touch(); })),
     !on ? h("p", { class: "sub" }, t("ln.info.lanmode")) : null,
