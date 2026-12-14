@@ -8,6 +8,9 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+### Changed
+- The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
+
 ## [0.6.6] — 2026-12-13
 
 > **⚠️ تحذير / WARNING — 0.6.5**
