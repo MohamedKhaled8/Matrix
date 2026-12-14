@@ -5,6 +5,7 @@ import { chip } from "../components/ui.js";
 import { accountTab, updatesTab, logsTab, powerTab } from "./systemTabs.js";
 
 let tab = "appearance";
+export const showSystemTab = (k) => { tab = k; };
 
 function appearance(ctx) {
   const p = getPrefs(), th = effTheme();

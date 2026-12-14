@@ -203,6 +203,7 @@ class UplinkFailoverUpdate(BaseModel):
     interval_s: int = 10
     fail_count: int = 3
     failback_delay_s: int = 60
+    policy_routing: bool = False
 
 class GuestVlanUpdate(BaseModel):
     """Guest VLAN settings (validated again by ``quota.guest_vlan.normalize``)."""

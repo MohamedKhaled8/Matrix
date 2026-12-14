@@ -1634,10 +1634,11 @@ class QuotaService:
         except (ValueError, TypeError):
             return up.normalize({})
 
-    async def set_uplink_config(self, body: dict[str, Any]) -> dict[str, Any]:
+    async def set_uplink_config(self, body: dict[str, Any],
+                                lan_interface: str = "") -> dict[str, Any]:
         """Validate + persist the backup uplink (``ValueError`` on bad input)."""
         from quota import uplinks as up
-        cfg = up.normalize(body)
+        cfg = up.normalize(body, lan_interface)
         was = (await self.get_uplink_config()).get("enabled")
         await self.db.set_setting(up.SETTING_KEY, json.dumps(cfg))
         if cfg["enabled"] != bool(was):

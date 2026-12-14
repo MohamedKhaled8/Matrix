@@ -35,7 +35,7 @@ export default function network(ctx) {
     h("input", { class: "input", type: "number", min: "0", step: "any", value: String(gdraft[key] ?? 0), oninput: (e) => { gdraft[key] = Math.max(0, +e.target.value || 0); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const gsave = run(async () => { const b = {}; if (gdraft.quota_gb > 0) b.quota_gb = gdraft.quota_gb; if (gdraft.limit >= 1) b.limit = Math.round(gdraft.limit); b.speed_limit_mbps = gdraft.speed_limit_mbps; await gpost(b); });
   const u = net.up, ust = (u && u.status) || {};
-  if (u && !udraft) udraft = { enabled: !!u.enabled, backup_interface: u.backup_interface, backup_gateway: u.backup_gateway, primary_interface: u.primary_interface, check_hosts: (u.check_hosts || []).join(", "), interval_s: u.interval_s, fail_count: u.fail_count, failback_delay_s: u.failback_delay_s };
+  if (u && !udraft) udraft = { enabled: !!u.enabled, backup_interface: u.backup_interface, backup_gateway: u.backup_gateway, primary_interface: u.primary_interface, check_hosts: (u.check_hosts || []).join(", "), interval_s: u.interval_s, fail_count: u.fail_count, failback_delay_s: u.failback_delay_s, policy_routing: !!u.policy_routing };
   const ufield = (label, key, type, hint) => h("div", { class: "field" }, h("label", {}, label),
     h("input", { class: "input" + (type === "number" ? "" : " ltr"), type, spellcheck: "false", value: String(udraft[key] ?? ""), oninput: (e) => { udraft[key] = type === "number" ? (+e.target.value || 0) : e.target.value.trim(); } }), hint ? h("span", { class: "sub" }, hint) : null);
   const usel = (label, key, hint) => h("div", { class: "field" }, h("label", {}, label),
@@ -202,6 +202,7 @@ export default function network(ctx) {
       row(t("n.up.enable"), t("n.up.enable.d"), udraft.enabled, () => { udraft.enabled = !udraft.enabled; ctx.touch(); }),
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, usel(t("n.up.backup"), "backup_interface", t("n.up.backup.h")), ufield(t("n.up.gw"), "backup_gateway", "text", t("n.up.gw.h")), usel(t("n.up.primary"), "primary_interface", t("n.up.primary.h"))),
       h("div", { class: "form-row", style: { "margin-top": "12px" } }, ufield(t("n.up.hosts"), "check_hosts", "text", t("n.up.hosts.h")), ufield(t("n.up.interval"), "interval_s", "number"), ufield(t("n.up.fails"), "fail_count", "number"), ufield(t("n.up.delay"), "failback_delay_s", "number", t("n.up.delay.h"))),
+      h("div", { style: { "margin-top": "12px", "border-top": "1px solid var(--line)" } }, row(t("n.up.policy"), t("n.up.policy.d"), udraft.policy_routing, () => { udraft.policy_routing = !udraft.policy_routing; ctx.touch(); })),
       u.enabled ? h("div", { class: "kv", style: { margin: "12px 0 0" } }, line(t("n.up.primary.l"), ust.primary || {}), line(t("n.up.backup.l"), ust.backup || {}),
         h("div", {}, h("span", { class: "k" }, t("n.up.last")), h("span", { class: "v" }, ust.last_event ? `${ust.last_change ? iso(ust.last_change) + " · " : ""}${ust.last_event}` : "—"))) : null,
       h("div", { class: "fa", style: { "margin-top": "14px" } }, h("button", { type: "button", class: "btn primary", onclick: usave }, t("n.save")))) : null,

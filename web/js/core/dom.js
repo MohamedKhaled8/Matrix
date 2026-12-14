@@ -33,4 +33,14 @@ export function icon(name, size = 18) {
   }
   return svg;
 }
-export function mount(root, ...kids) { root.replaceChildren(); append(root, kids); }
+// The dashboard redraws by rebuilding its DOM, so every spinner / skeleton / pulsing dot is a NEW element on each
+// redraw and its CSS animation would restart from frame 0 (a visible jerk every few seconds: "the loading marks keep
+// trembling as if the page reloads"). A negative animation-delay equal to the time since page load puts every
+// rebuilt element at the same point of its loop as the one it replaces, so the motion stays continuous.
+const LOOPING = ".spin, .skeleton, .badge-dot.connecting";
+export function syncLoops(root) {
+  const lag = `-${Math.round(performance.now())}ms`;
+  if (root.matches && root.matches(LOOPING)) root.style.animationDelay = lag;
+  root.querySelectorAll(LOOPING).forEach((el) => { el.style.animationDelay = lag; });
+}
+export function mount(root, ...kids) { root.replaceChildren(); append(root, kids); syncLoops(root); }
