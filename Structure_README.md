@@ -2812,8 +2812,8 @@ QuotaManager/
 │   ├── ipv6_setup.py         # app-owned IPv6 host config: dnsmasq RA fragment, sysctl fragment,
 │   │                         #   box-DNS fix (nmcli), dnsmasq rollback, kill-switch
 │   ├── topology.py           # WAN-topology detection: is ppp0 up (for the WAN tab)?
-│   ├── platform_info.py      # VMware/VirtualBox/Hyper-V/real PC + Wi-Fi card detection: picks the "what to do" advice on the WAN tab
 │   │                         #   restart_pppoe() = public-IP renewal (v24)
+│   ├── platform_info.py      # VMware/VirtualBox/Hyper-V/real PC + Wi-Fi card detection: picks the "what to do" advice on the WAN tab
 │   ├── updater.py            # self-update checks (Admin tab): version compare vs the
 │   │                         #   latest GitHub release, CHANGELOG.md parse, 24 h gate,
 │   │                         #   persisted updates_state, optional .deb auto-install;
