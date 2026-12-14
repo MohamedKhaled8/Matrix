@@ -128,6 +128,8 @@ export default {
   "feed.attack": "Suspicious activity on the dashboard",
   "feed.attack.sub": "failed logins or firewall blocks since you last checked",
   "feed.ack": "Mark as seen",
+  "feed.open": "Open",
+  "feed.open.people": "Manage device",
   "feed.allclear": "All clear",
   "feed.allclear.sub": "Nothing needs your attention right now.",
   "pp.f.all": "All",
