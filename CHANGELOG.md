@@ -8,6 +8,10 @@ match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
 
+## [0.6.7] — 2026-12-14
+
+> **For everyone:** this update is safe to install from **System → Updates**. Before it installs, Netrex saves a copy of the working version and rolls back by itself if the internet does not come back. Main changes: clearer Internet-page errors (they now say what to do on your machine, real computer or virtual machine), a PPPoE test that can no longer break your saved login, a new-device alert, External DNS mode for AdGuard Home / Pi-hole, and a more reliable backup line and guest network. If internet is ever lost after an update, run `sudo netrex-rescue lan` on the box.
+
 ### Changed
 - The cards under "Needs attention" on the Overview are now clickable and have a small button: an unknown device opens People & Devices and highlights that device so you can assign it, and the other cards open the page where you can fix them (Internet, Account, Security).
 - **Every Internet-page error now says what to do on YOUR machine.** Netrex detects whether it runs on a real computer or inside VMware, VirtualBox, Hyper-V or another virtual machine, and whether its network card is Wi-Fi. When PPPoE gets no answer, when a LAN/WAN switch fails, or when the network card is missing, the message gives the steps for that setup: for VMware, which setting to change (Virtual Network Editor, bridge to the named card and never "Automatic", adapter Connected), and that PPPoE never works through a Wi-Fi bridge; for a real computer, the cable, the port light and the router's bridge mode. A failed switch shows one plain reason; the technical line is still there under "Details".
