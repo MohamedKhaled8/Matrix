@@ -585,7 +585,7 @@ def ensure_network_infrastructure(
                 expect_ipv6=expect_ipv6, force_restart=False,
                 paths=dnsmasq_paths or DnsmasqPaths(
                     Path("/etc/dnsmasq.d/quota-gateway.conf"),
-                    Path("/etc/dnsmasq.d"), Path("/var/backups/netrex")),
+                    Path("/etc/dnsmasq.d"), Path("/var/backups/matrix")),
                 run=dnsmasq_run or run,
             )
         except Exception as exc:  # noqa: BLE001 — report degraded DHCP, keep app alive

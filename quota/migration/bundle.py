@@ -33,7 +33,7 @@ import yaml
 
 log = logging.getLogger("quota.migration")
 
-BUNDLE_FORMAT = "netrex-bundle/1"
+BUNDLE_FORMAT = "matrix-bundle/1"
 #: settings that belong to the machine, not to the network
 LOCAL_SETTINGS = ("session_token", "wan_if")
 #: config.yaml keys kept from the NEW box's own file (paths, NIC names)
@@ -92,7 +92,7 @@ class BundleSource:
 
 def build_bundle(src: BundleSource, *, source_info: dict[str, Any] | None = None,
                  skip_dns_history: bool = False) -> bytes:
-    with tempfile.TemporaryDirectory(prefix="netrex-bundle-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="matrix-bundle-") as tmp:
         db_copy = Path(tmp) / "quota.db"
         counts = snapshot_db(src.db_path, db_copy, skip_dns_history=skip_dns_history)
         entries: dict[str, tuple[bytes, str]] = {"db": (db_copy.read_bytes(), "")}

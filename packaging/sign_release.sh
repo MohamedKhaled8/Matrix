@@ -17,10 +17,10 @@ trap cleanup EXIT
 
 cd "$dist"
 sha256sum -- \
-    "netrex_${version}_all.deb" \
-    "netrex-${version}.tar.gz" \
-    "netrex-${version}-1.noarch.rpm" \
-    "netrex-${version}-1-any.pkg.tar.zst" > "$sign_home/SHA256SUMS"
+    "matrix_${version}_all.deb" \
+    "matrix-${version}.tar.gz" \
+    "matrix-${version}-1.noarch.rpm" \
+    "matrix-${version}-1-any.pkg.tar.zst" > "$sign_home/SHA256SUMS"
 
 gpg --homedir "$sign_home" --batch --import
 gpg --homedir "$sign_home" --batch --pinentry-mode loopback --passphrase '' \

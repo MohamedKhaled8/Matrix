@@ -62,7 +62,7 @@ def other_signer():
 def signed_release(tmp_path, monkeypatch, release_signer):
     gpg, keyring = release_signer
     monkeypatch.setattr(updater, "RELEASE_KEYRING", keyring)
-    filename = "netrex_0.3.1_all.deb"
+    filename = "matrix_0.3.1_all.deb"
     payload = b"test package bytes"
     manifest = tmp_path / "SHA256SUMS"
     manifest.write_text(f"{hashlib.sha256(payload).hexdigest()}  {filename}\n", encoding="ascii")

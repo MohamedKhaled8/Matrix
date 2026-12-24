@@ -100,7 +100,7 @@ async def recv_sealed(r, sealer: C.Sealer, peer_dir: bytes, timeout: float = 60.
 # -- TLS with the identity key ------------------------------------------------
 def make_tls(store: IdentityStore, folder: Path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
     key = store.key()
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "netrex-" + store.fingerprint())])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "matrix-" + store.fingerprint())])
     now = _dt.datetime.now(_dt.timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
             .public_key(key.public_key()).serial_number(x509.random_serial_number())

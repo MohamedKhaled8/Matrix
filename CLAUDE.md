@@ -5,25 +5,23 @@ belongs, and which mistakes already cost a real outage. Deep technical detail li
 `Structure_README.md`; the old v0.2.1 audit is archived in
 `docs/legacy-system-audit-v0.2.1.md` (historical, partly stale).
 
-## 0. Name: Matrix (built on Netrex, formerly Quota Manager)
+## 0. Name: Matrix (formerly Quota Manager)
 
-Repository: `MohamedKhaled8/Matrix`. Upstream: `UserJoo9/Netrex` (keep its credit in `NOTICE`).
-The lowercase `netrex` names (service, packages, `netrex-rescue`, `/opt/Netrex` on OpenWrt) are
-internal too: don't rename them.
+Repository: `MohamedKhaled8/Matrix`. The copyright lines in `NOTICE` are required by the license: keep them.
 
 The user-facing name is **Matrix** (UI, titles, READMEs, release notes, TOTP issuer,
 passkey display name). Internal identifiers deliberately KEEP the old name so
 existing installs and the apt repo keep working: `/opt/quota-manager`, the service
 `quota-wan-ppp`, `/etc/quota-gateway`, `/var/lib/quota-gateway`, nft tables `quota_*`,
-the published key file `quota-manager.gpg` (also published as `netrex.gpg`, same bytes), apt
+the published key file `quota-manager.gpg` (also published as `matrix.gpg`, same bytes), apt
 `Origin`/`Label: Quota Manager` (changing them makes apt refuse the repo), and the passkey
-`USER_ID`. Don't rename those. The gateway service is `netrex.service` with
+`USER_ID`. Don't rename those. The gateway service is `matrix.service` with
 `Alias=quota-gateway.service` (old package scripts use the old name; the setup script
 migrates an old real unit file; app code uses `quota/service_name.py`).
-**Packages and release assets ARE named `netrex`** since 0.6.0 (`netrex_<v>_all.deb`, ...);
+**Packages and release assets ARE named `matrix`** since 0.6.0 (`matrix_<v>_all.deb`, ...);
 the deb/rpm metadata declares `quota-manager` as replaced (Breaks/Replaces, Obsoletes; the
-Arch pacman package keeps the name `quota-manager`, only its file is `netrex-*`) and the apt repo also carries a tiny transitional `quota-manager`
-(`Depends: netrex`, built by `apt-repo.yml`, never a release asset). Updaters find assets by
+Arch pacman package keeps the name `quota-manager`, only its file is `matrix-*`) and the apt repo also carries a tiny transitional `quota-manager`
+(`Depends: matrix`, built by `apt-repo.yml`, never a release asset). Updaters find assets by
 SUFFIX (every version since 0.2), so the file names can change; keep it that way.
 
 ## 1. What this is
@@ -229,9 +227,9 @@ and `tests/test_packaging.py` guard repo hygiene — read their failure messages
 ## 8. Deployment & operating
 
 - Deploy = copy the project folder to the server (not the `.asc` private key) and
-  `sudo systemctl restart netrex`. Updates must self-apply; if you catch yourself
+  `sudo systemctl restart matrix`. Updates must self-apply; if you catch yourself
   writing "re-run the setup script", move that logic into the app (rule 8).
-- Logs: `journalctl -u netrex`; app log in `logs/`. Useful checks:
+- Logs: `journalctl -u matrix`; app log in `logs/`. Useful checks:
   `nft list table inet quota_gateway`, `nft list chain inet quota_gateway forward`,
   `systemctl is-active dnsmasq`, `ip rule`, `ip route show table 200`.
 - Symptoms → first suspect: "Packet engine is off" = an nft command failed at start/sync

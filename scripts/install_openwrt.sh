@@ -3,18 +3,18 @@
 #   sh install_openwrt.sh
 # OpenWrt 25.12+ replaced opkg with apk; 22.03-24.10 still use opkg. This
 # detects which one the router has, installs the dependencies, fetches the code
-# into /opt/Netrex (an existing /opt/QuotaManager install keeps its folder), installs the Python deps (no dev/test packages) and
+# into /opt/Matrix (an existing /opt/QuotaManager install keeps its folder), installs the Python deps (no dev/test packages) and
 # registers the procd service.
 set -eu
 
-APP_DIR=/opt/Netrex
+APP_DIR=/opt/Matrix
 # An install made before the rename keeps working in its old folder.
-[ -d /opt/Netrex ] || { [ -d /opt/QuotaManager ] && APP_DIR=/opt/QuotaManager; }
+[ -d /opt/Matrix ] || { [ -d /opt/QuotaManager ] && APP_DIR=/opt/QuotaManager; }
 REPO=https://github.com/MohamedKhaled8/Matrix.git
 PKGS="python3 python3-pip nftables kmod-nft-core ip-full dnsmasq-full git git-http ca-bundle"
 
-log() { echo "[netrex] $*"; }
-die() { echo "[netrex] ERROR: $*" >&2; exit 1; }
+log() { echo "[matrix] $*"; }
+die() { echo "[matrix] ERROR: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 
@@ -56,8 +56,8 @@ if [ -f /etc/init.d/quota-manager ]; then
     /etc/init.d/quota-manager disable 2>/dev/null || true
     rm -f /etc/init.d/quota-manager
 fi
-cp "$APP_DIR/scripts/netrex.openwrt" /etc/init.d/netrex
-chmod +x /etc/init.d/netrex
-/etc/init.d/netrex enable
-/etc/init.d/netrex restart || /etc/init.d/netrex start
+cp "$APP_DIR/scripts/matrix.openwrt" /etc/init.d/matrix
+chmod +x /etc/init.d/matrix
+/etc/init.d/matrix enable
+/etc/init.d/matrix restart || /etc/init.d/matrix start
 log "done. Dashboard: http://<router-ip>:8080"

@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from quota.migration.identity import load_public
 
-PAIR_PROTO = "netrex-pair/1"
+PAIR_PROTO = "matrix-pair/1"
 CODE_DIGITS = 8
 
 
@@ -73,7 +73,7 @@ def verify_message(msg: dict, public_raw: bytes) -> bool:
 
 
 def commitment(eph_pub: bytes, nonce: bytes) -> bytes:
-    return hashlib.sha256(b"netrex-commit" + eph_pub + nonce).digest()
+    return hashlib.sha256(b"matrix-commit" + eph_pub + nonce).digest()
 
 
 @dataclass
@@ -105,7 +105,7 @@ def derive(eph: Ephemeral, peer_eph_pub: bytes, *, new_id_pub: bytes,
                   + old_eph_pub + new_nonce + old_nonce)
     okm = HKDF(algorithm=hashes.SHA256(), length=32 + 8 + 16,
                salt=hashlib.sha256(transcript).digest(),
-               info=b"netrex-pair-keys").derive(shared)
+               info=b"matrix-pair-keys").derive(shared)
     key, code_raw, sid = okm[:32], okm[32:40], okm[40:56]
     code_int = struct.unpack("!Q", code_raw)[0] % (10 ** CODE_DIGITS)
     return SessionSecrets(key=key, code=f"{code_int:0{CODE_DIGITS}d}", session_id=sid)

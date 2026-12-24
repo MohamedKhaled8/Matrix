@@ -8,7 +8,7 @@
 set -euo pipefail
 
 APP_DIR=/opt/quota-manager
-SERVICE=netrex            # quota-gateway is kept as its alias (old installs only have that name)
+SERVICE=matrix            # quota-gateway is kept as its alias (old installs only have that name)
 OLD_SERVICE=quota-gateway
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # In a git checkout this file is packaging/generic/install.sh, not the root.
@@ -25,8 +25,8 @@ for a in "$@"; do
     esac
 done
 
-log() { echo "[netrex] $*"; }
-die() { echo "[netrex] ERROR: $*" >&2; exit 1; }
+log() { echo "[matrix] $*"; }
+die() { echo "[matrix] ERROR: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo ./install.sh)"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required (systemctl not found)"
@@ -43,7 +43,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     exit 0
 fi
 
-[ -f "$HERE/run.py" ] && [ -d "$HERE/quota" ] || die "run this from the unpacked netrex tarball"
+[ -f "$HERE/run.py" ] && [ -d "$HERE/quota" ] || die "run this from the unpacked matrix tarball"
 # shellcheck source=/dev/null
 . "$HERE/scripts/distro.sh"
 
@@ -65,7 +65,7 @@ if [ -d "$APP_DIR/quota" ] && [ -f "$HERE/scripts/update_guard.sh" ]; then
 fi
 systemctl stop "$SERVICE" "$OLD_SERVICE" 2>/dev/null || true
 mkdir -p "$APP_DIR"
-for item in run.py requirements-linux.txt LICENSE quota-manager.gpg netrex.gpg release-keyring.gpg core quota api web scripts bin; do
+for item in run.py requirements-linux.txt LICENSE quota-manager.gpg matrix.gpg release-keyring.gpg core quota api web scripts bin; do
     [ -e "$HERE/$item" ] || continue
     rm -rf "${APP_DIR:?}/$item"
     cp -a "$HERE/$item" "$APP_DIR/$item"

@@ -242,7 +242,7 @@ PPP_IF="${WAN_IF:-$LAN_IF}"
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo bash scripts/setup_gateway_kali.sh)"
 pgrep -f "run\.py" >/dev/null 2>&1 && die \
     "the Matrix app is RUNNING (run.py). Stop it first (systemctl stop \
-netrex) — it owns the live nftables table and this script must not \
+matrix) — it owns the live nftables table and this script must not \
 reconfigure the network under it."
 [ -n "$LAN_IF" ] || die "could not auto-detect a wired (Ethernet) LAN interface \
 (candidates: $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | tr '\n' ' ')). \
@@ -305,7 +305,7 @@ log "   IPv4 + IPv6 dual-stack kernel forwarding active"
 # everyone. Same drop-in the app writes at start (quota/power_policy.py).
 if command -v systemctl >/dev/null 2>&1; then
     mkdir -p /etc/systemd/logind.conf.d
-    cat > /etc/systemd/logind.conf.d/netrex-nosleep.conf <<EOF
+    cat > /etc/systemd/logind.conf.d/matrix-nosleep.conf <<EOF
 [Login]
 HandleLidSwitch=ignore
 HandleLidSwitchExternalPower=ignore
@@ -704,7 +704,7 @@ fi
 # client-alias ($CLIENT_IP) addresses. With bind-interfaces above, dnsmasq
 # must see those addresses at startup or it fails to bind and exits (no
 # Restart=), leaving DHCP+DNS dead until a manual start. Wait for the network
-# to be online before starting, like netrex.service does.
+# to be online before starting, like matrix.service does.
 mkdir -p /etc/systemd/system/dnsmasq.service.d
 cat > /etc/systemd/system/dnsmasq.service.d/network-online.conf <<'EOF'
 [Unit]
@@ -1227,7 +1227,7 @@ AFTER_DEP="network-online.target nftables.service"
 if wan_mode; then
     AFTER_DEP="$AFTER_DEP quota-wan-ppp.service"
 fi
-# Old installs have a real quota-gateway.service. The unit is now netrex.service
+# Old installs have a real quota-gateway.service. The unit is now matrix.service
 # and quota-gateway stays as an alias, so old package scripts and habits
 # (`systemctl restart quota-gateway`) keep working. Drop the old FILE first (an
 # alias cannot be created over a real unit); the alias link comes back when the
@@ -1235,19 +1235,19 @@ fi
 if [ -f /etc/systemd/system/quota-gateway.service ] && [ ! -L /etc/systemd/system/quota-gateway.service ]; then
     systemctl disable quota-gateway >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/quota-gateway.service
-    log "   old quota-gateway.service replaced by netrex.service (quota-gateway stays as an alias)"
+    log "   old quota-gateway.service replaced by matrix.service (quota-gateway stays as an alias)"
 fi
-# On a pre-rename install netrex.service is itself a SYMLINK to
+# On a pre-rename install matrix.service is itself a SYMLINK to
 # quota-gateway.service (the old unit's Alias). Writing through it would
 # recreate quota-gateway.service as the real file (with a self-alias) and
-# leave netrex as the link — the inverse of the intended layout, and
-# `systemctl enable netrex` on a symlinked unit is refused by some systemd
+# leave matrix as the link — the inverse of the intended layout, and
+# `systemctl enable matrix` on a symlinked unit is refused by some systemd
 # versions, so the gateway might not autostart after a reboot. Drop the
-# link so the heredoc below creates a real netrex.service file.
-if [ -L /etc/systemd/system/netrex.service ]; then
-    rm -f /etc/systemd/system/netrex.service
+# link so the heredoc below creates a real matrix.service file.
+if [ -L /etc/systemd/system/matrix.service ]; then
+    rm -f /etc/systemd/system/matrix.service
 fi
-cat > /etc/systemd/system/netrex.service <<EOF
+cat > /etc/systemd/system/matrix.service <<EOF
 [Unit]
 Description=Matrix gateway (accounting + quota enforcement)
 After=$AFTER_DEP
@@ -1271,11 +1271,11 @@ WantedBy=multi-user.target
 Alias=quota-gateway.service
 EOF
 if [ -n "$ADMIN_PASSWORD" ]; then
-    chmod 600 /etc/systemd/system/netrex.service
+    chmod 600 /etc/systemd/system/matrix.service
     log "   admin password seeded (systemd Environment, unit chmod 600)"
 fi
 systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
-systemctl enable netrex >/dev/null 2>&1 || warn "could not enable netrex.service"
+systemctl enable matrix >/dev/null 2>&1 || warn "could not enable matrix.service"
 
 # --- 8. info report -----------------------------------------------------------
 log "[8/8] done. Info report:"
@@ -1290,7 +1290,7 @@ if wan_mode; then
     if [ "$_UPDATE_RUN" = 1 ]; then
         echo "  Updated. Your settings were kept (WAN mode, PPPoE and the client network),"
         echo "  and Matrix is being started again by the package."
-        echo "  Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u netrex -f"
+        echo "  Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u matrix -f"
     else
         echo "  NEXT STEPS (WAN mode — do the venv FIRST, exactly as in the LAN report:"
         echo "  cd $APP_DIR && python3 -m venv .venv && .venv/bin/pip install -r"
@@ -1321,8 +1321,8 @@ if wan_mode; then
         echo "      (applies on the next restart). Reverting fully = router back to"
         echo "      routed mode + re-run this script WITHOUT QUOTA_TOPOLOGY=wan."
         echo "   5) Start the gateway + watch it come up:"
-        echo "        systemctl start netrex"
-        echo "        journalctl -u netrex -f"
+        echo "        systemctl start matrix"
+        echo "        journalctl -u matrix -f"
         echo "      Dashboard:  http://$CLIENT_IP:8080  (default password 'admin',"
         echo "      change it in Settings)."
     fi
@@ -1335,7 +1335,7 @@ else
     echo
     if [ "$_UPDATE_RUN" = 1 ]; then
         echo "  Updated. Your settings were kept and Matrix is being started again by the"
-        echo "  package.   Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u netrex -f"
+        echo "  package.   Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u matrix -f"
     else
         echo "  NEXT STEPS (do the venv FIRST — it must exist before (re)running this"
         echo "  script so the systemd unit points at .venv/bin/python3):"
@@ -1366,8 +1366,8 @@ else
         echo "      filtering / client isolation on the router so unknown MACs are cut at"
         echo "      the router's own edge."
         echo "   4) Start the gateway:"
-        echo "        systemctl start netrex"
-        echo "   5) Watch it come up:  journalctl -u netrex -f"
+        echo "        systemctl start matrix"
+        echo "   5) Watch it come up:  journalctl -u matrix -f"
         echo "      Dashboard:  http://$CLIENT_IP:8080  (default password 'admin',"
         echo "      change it in Settings)."
         echo

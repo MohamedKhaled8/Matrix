@@ -2247,7 +2247,7 @@ def create_app(
             proc = subprocess.run(
                 ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-keyout", str(key_path), "-out", str(cert_path),
-                 "-days", "3650", "-subj", "/CN=netrex"],
+                 "-days", "3650", "-subj", "/CN=matrix"],
                 capture_output=True, text=True, timeout=30)
             if proc.returncode != 0:
                 raise HTTPException(
@@ -2377,7 +2377,7 @@ def create_app(
         service, removes the nftables tables and tc shaping, and optionally
         powers the machine off. Runs a few seconds after this answers.
         Turning it back on needs a shell on the box:
-        ``sudo systemctl enable --now dnsmasq netrex``."""
+        ``sudo systemctl enable --now dnsmasq matrix``."""
         from quota import power as _power
         try:
             result = await asyncio.to_thread(_power.schedule_gateway_off, body.poweroff)

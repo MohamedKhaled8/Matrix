@@ -112,5 +112,5 @@ def test_other_files_and_other_extensions_are_untouched(tmp_path):
 
 def test_pages_base_and_default_addresses():
     assert LEGACY == "https://UserJoo9.github.io/QuotaManager"
-    assert NEW == "https://UserJoo9.github.io/Netrex"
+    assert NEW == "https://MohamedKhaled8.github.io/Matrix"
     assert A.pages_base("o/r") == "https://o.github.io/r"

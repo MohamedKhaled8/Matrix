@@ -70,7 +70,7 @@ def test_unwritable_dropin_dir_never_raises(tmp_path):
 def test_setup_script_writes_the_same_dropin():
     script = Path(__file__).resolve().parent.parent / "scripts" / "setup_gateway_kali.sh"
     text = script.read_text()
-    m = re.search(r"netrex-nosleep\.conf <<EOF\n(.*?)\nEOF", text, re.S)
+    m = re.search(r"matrix-nosleep\.conf <<EOF\n(.*?)\nEOF", text, re.S)
     assert m, "setup script must write the no-sleep drop-in"
     assert m.group(1) + "\n" == pp.DROPIN_CONTENT
     assert "mask sleep.target suspend.target hibernate.target hybrid-sleep.target" in text

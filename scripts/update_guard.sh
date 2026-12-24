@@ -46,7 +46,7 @@ APP_DIR="${APP_DIR:-$ROOTFS/opt/quota-manager}"
 CONF_DIR="${CONF_DIR:-$ROOTFS/etc/quota-gateway}"
 DB_FILE="${GUARD_DB:-$ROOTFS/var/lib/quota-gateway/quota.db}"
 RESULT="${GUARD_RESULT:-$ROOTFS/var/lib/quota-gateway/update-result.json}"
-SERVICES="${GUARD_SERVICES:-netrex quota-gateway}"
+SERVICES="${GUARD_SERVICES:-matrix quota-gateway}"
 SERVICE_WAIT="${GUARD_SERVICE_WAIT:-150}"
 INTERNET_WAIT="${GUARD_INTERNET_WAIT:-300}"
 STABLE_SECS="${GUARD_STABLE_SECS:-20}"
@@ -60,7 +60,7 @@ log() {
     mkdir -p "$GUARD_ROOT" 2>/dev/null || true
     printf '%s [update-guard] %s\n' "$(date '+%F %T')" "$*" >> "$GUARD_ROOT/guard.log" 2>/dev/null || true
     echo "[update-guard] $*" >&2
-    logger -t netrex-update-guard -- "$*" 2>/dev/null || true
+    logger -t matrix-update-guard -- "$*" 2>/dev/null || true
 }
 
 # --- small helpers -----------------------------------------------------------
@@ -192,7 +192,7 @@ etc/dnsmasq.conf
 etc/dnsmasq.d/quota-*
 etc/sysctl.d/99-quota-gateway.conf
 etc/sysctl.d/99-zz-quota-ipv6.conf
-etc/systemd/system/netrex.service
+etc/systemd/system/matrix.service
 etc/systemd/system/quota-gateway.service
 etc/systemd/system/quota-wan-ppp.service
 etc/systemd/system/dnsmasq.service.d/network-online.conf
@@ -305,7 +305,7 @@ PY
     ip route show > "$PENDING/net-ip-route.txt" 2>/dev/null || true
     nft list ruleset > "$PENDING/net-nft.txt" 2>/dev/null || true
     nmcli -t con show > "$PENDING/net-nmcli.txt" 2>/dev/null || true
-    systemctl list-units --no-legend 'netrex*' 'quota-*' dnsmasq.service > "$PENDING/net-units.txt" 2>/dev/null || true
+    systemctl list-units --no-legend 'matrix*' 'quota-*' dnsmasq.service > "$PENDING/net-units.txt" 2>/dev/null || true
     if internet_ok; then meta_set had_internet yes; else meta_set had_internet no; fi
     local ppp=no
     ip link show ppp0 >/dev/null 2>&1 && ppp=yes
@@ -322,8 +322,8 @@ arm_deadman() {
     # unit (install-unit) covers that case.
     touch "$PENDING/armed"
     command -v systemd-run >/dev/null 2>&1 || return 0
-    systemctl stop netrex-update-deadman.timer >/dev/null 2>&1 || true
-    systemd-run --quiet --unit=netrex-update-deadman --on-active="${DEADMAN_MIN}m" \
+    systemctl stop matrix-update-deadman.timer >/dev/null 2>&1 || true
+    systemd-run --quiet --unit=matrix-update-deadman --on-active="${DEADMAN_MIN}m" \
         --collect "$GUARD_ROOT/guard.sh" watch >/dev/null 2>&1 || true
 }
 cmd_snapshot() {
@@ -439,7 +439,7 @@ PY
     for s in $SERVICES; do
         systemctl enable "$s" >/dev/null 2>&1 && break
     done
-    systemctl start netrex >/dev/null 2>&1 || systemctl start quota-gateway >/dev/null 2>&1 || true
+    systemctl start matrix >/dev/null 2>&1 || systemctl start quota-gateway >/dev/null 2>&1 || true
     local need=no; [ "$had_inet" = yes ] && need=yes
     local after
     if after="$(health_check "$need" "$SERVICE_WAIT")"; then
@@ -452,7 +452,7 @@ PY
         cp -f "$DB_FILE" "$GUARD_ROOT/quota.db.after-update" 2>/dev/null || true
         for s in $SERVICES; do systemctl stop "$s" >/dev/null 2>&1 || true; done
         cp -f "$PENDING/quota.db" "$DB_FILE" && log "restored the database snapshot as a last resort"
-        systemctl start netrex >/dev/null 2>&1 || systemctl start quota-gateway >/dev/null 2>&1 || true
+        systemctl start matrix >/dev/null 2>&1 || systemctl start quota-gateway >/dev/null 2>&1 || true
         if after="$(health_check "$need" "$SERVICE_WAIT")"; then
             write_result rolled_back "$reason" "restored v$(meta_get from_version) and its database" yes yes
             return 0
@@ -499,20 +499,20 @@ cmd_watch() {
             # (download/unpack error) - nothing to report, nothing to keep
             log "no version change and the gateway is healthy - dropping the pending snapshot"
             rm -rf "$PENDING"
-            systemctl stop netrex-update-deadman.timer >/dev/null 2>&1 || true
+            systemctl stop matrix-update-deadman.timer >/dev/null 2>&1 || true
             return 0
         fi
         write_result ok "" "update verified" yes ""
         rm -f "$PENDING/armed"
         rm -rf "$LASTGOOD"; mv "$PENDING" "$LASTGOOD" 2>/dev/null || rm -rf "$PENDING"
-        systemctl stop netrex-update-deadman.timer >/dev/null 2>&1 || true
+        systemctl stop matrix-update-deadman.timer >/dev/null 2>&1 || true
         log "update verified - v$(app_version) is healthy"
         return 0
     fi
     local rc=0
     do_rollback "$reason" || rc=$?
     rm -f "$PENDING/armed"
-    systemctl stop netrex-update-deadman.timer >/dev/null 2>&1 || true
+    systemctl stop matrix-update-deadman.timer >/dev/null 2>&1 || true
     return $rc
 }
 cmd_kick() {
@@ -520,8 +520,8 @@ cmd_kick() {
     local g="$GUARD_ROOT/guard.sh"
     [ -x "$g" ] || g="$0"
     if command -v systemd-run >/dev/null 2>&1 && [ -d "$ROOTFS/run/systemd/system" ]; then
-        systemctl stop netrex-update-watch.service >/dev/null 2>&1 || true
-        systemd-run --quiet --unit=netrex-update-watch --collect "$g" watch >/dev/null 2>&1 && return 0
+        systemctl stop matrix-update-watch.service >/dev/null 2>&1 || true
+        systemd-run --quiet --unit=matrix-update-watch --collect "$g" watch >/dev/null 2>&1 && return 0
     fi
     ( setsid nohup "$g" watch >/dev/null 2>&1 & ) 2>/dev/null
     return 0
@@ -536,7 +536,7 @@ cmd_status() {
     [ -f "$PENDING/armed" ] && echo "pending: yes ($(meta_get from_version) -> $(app_version))" || echo "pending: no"
 }
 cmd_install_unit() {
-    local unit="$ROOTFS/etc/systemd/system/netrex-update-guard.service"
+    local unit="$ROOTFS/etc/systemd/system/matrix-update-guard.service"
     cat > "$unit" <<EOF
 # Matrix: after a power cut / crash in the middle of an update, finish the
 # safety check (or roll back) at boot. Does nothing when no update is pending.
@@ -554,7 +554,7 @@ TimeoutStartSec=3600
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl enable netrex-update-guard.service >/dev/null 2>&1 || true
+    systemctl enable matrix-update-guard.service >/dev/null 2>&1 || true
     return 0
 }
 

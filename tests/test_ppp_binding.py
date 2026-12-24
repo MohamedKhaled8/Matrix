@@ -78,7 +78,7 @@ def test_unit_description_is_rebranded_but_the_old_one_still_matches(tmp_path):
 
 from quota.ppp_binding import ensure_service_hardening, harden_service_text
 
-_OLD_UNIT = ("[Unit]\nDescription=Netrex PPPoE WAN (dial eno1 -> ppp0)\n"
+_OLD_UNIT = ("[Unit]\nDescription=Quota Manager PPPoE WAN (dial eno1 -> ppp0)\n"
              "After=network-online.target\n\n[Service]\nType=simple\n"
              "Restart=always\nExecStart=/usr/sbin/pppd call quota-wan nodetach\n")
 

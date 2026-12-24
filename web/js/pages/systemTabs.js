@@ -255,7 +255,7 @@ export function powerTab(ctx) {
       h("header", { class: "card-h" }, h("div", {}, h("h3", {}, t("pw.title")), h("span", { class: "sub" }, t("pw.d"))),
         pw.done ? chip("danger", t("pw.st.off")) : null),
       h("p", { class: "note" }, t("pw.note")),
-      h("p", { class: "sub ltr", dir: "ltr" }, h("code", {}, "sudo systemctl enable --now dnsmasq netrex")),
+      h("p", { class: "sub ltr", dir: "ltr" }, h("code", {}, "sudo systemctl enable --now dnsmasq matrix")),
       h("div", { class: "fa", style: { "margin-top": "14px" } },
         h("button", { type: "button", class: "btn danger", disabled: pw.busy || !!pw.done, onclick: () => powerOffDialog(ctx) },
           icon("ban", 15), t("pw.go")))));

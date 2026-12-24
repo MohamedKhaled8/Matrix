@@ -8,7 +8,7 @@ it runs ``scripts/topology.sh`` in LAN mode with the values taken from
 If the applier fails it still stops and disables the PPPoE dial, so the box can use
 the router again, and exits non-zero.
 
-Run it through ``netrex-rescue lan`` (scripts/netrex-rescue.sh), which also stops
+Run it through ``matrix-rescue lan`` (scripts/matrix-rescue.sh), which also stops
 and restarts the service around it.
 """
 from __future__ import annotations

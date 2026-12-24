@@ -13,7 +13,7 @@
 # step failed.
 set -euo pipefail
 
-SERVICE="netrex quota-gateway"   # both names: an old install only has the second
+SERVICE="matrix quota-gateway"   # both names: an old install only has the second
 
 if [ "$1" = "remove" ]; then
     systemctl stop $SERVICE 2>/dev/null || true

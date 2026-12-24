@@ -15,10 +15,10 @@
 set -euo pipefail
 
 APP_DIR=/opt/quota-manager
-SERVICE=netrex
+SERVICE=matrix
 CONF_DIR=/etc/quota-gateway
 
-log() { echo "[netrex] $*"; }
+log() { echo "[matrix] $*"; }
 
 # Which installer called us (deb | rpm | arch | tarball). The updater reads this
 # marker to pick the right release asset for the next update.
@@ -26,15 +26,15 @@ if [ -n "${1:-}" ]; then
     echo "$1" > "$APP_DIR/.install-kind" 2>/dev/null || true
 fi
 
-# The one emergency command (also usable from the box's own keyboard): netrex-rescue
-if [ -f "$APP_DIR/scripts/netrex-rescue.sh" ]; then
-    chmod +x "$APP_DIR/scripts/netrex-rescue.sh" 2>/dev/null || true
-    # A real copy, not a symlink into $APP_DIR: `netrex-rescue restore` puts back
+# The one emergency command (also usable from the box's own keyboard): matrix-rescue
+if [ -f "$APP_DIR/scripts/matrix-rescue.sh" ]; then
+    chmod +x "$APP_DIR/scripts/matrix-rescue.sh" 2>/dev/null || true
+    # A real copy, not a symlink into $APP_DIR: `matrix-rescue restore` puts back
     # the code of the previous version, and a version without this script took
-    # the command with it ("netrex-rescue: command not found" on a live box,
+    # the command with it ("matrix-rescue: command not found" on a live box,
     # right when the box had no internet).
-    rm -f /usr/local/sbin/netrex-rescue 2>/dev/null || true
-    install -m 755 "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue 2>/dev/null || true
+    rm -f /usr/local/sbin/matrix-rescue 2>/dev/null || true
+    install -m 755 "$APP_DIR/scripts/matrix-rescue.sh" /usr/local/sbin/matrix-rescue 2>/dev/null || true
 fi
 
 # --- update safety net ---------------------------------------------------------
@@ -154,12 +154,12 @@ if [ "$pip_ok" != 1 ]; then
 fi
 if [ "$pip_ok" != 1 ]; then
     echo "" >&2
-    echo "[netrex] ERROR: SETUP IS NOT FINISHED." >&2
-    echo "[netrex] The Python dependencies could not be downloaded from pypi.org" >&2
-    echo "[netrex] (no internet, or pypi.org is unreachable from this machine)." >&2
-    echo "[netrex] Matrix will NOT start until this is completed." >&2
-    echo "[netrex] Connect this machine to the internet, then run:" >&2
-    echo "[netrex]     sudo bash $APP_DIR/scripts/post_install.sh ${1:-}" >&2
+    echo "[matrix] ERROR: SETUP IS NOT FINISHED." >&2
+    echo "[matrix] The Python dependencies could not be downloaded from pypi.org" >&2
+    echo "[matrix] (no internet, or pypi.org is unreachable from this machine)." >&2
+    echo "[matrix] Matrix will NOT start until this is completed." >&2
+    echo "[matrix] Connect this machine to the internet, then run:" >&2
+    echo "[matrix]     sudo bash $APP_DIR/scripts/post_install.sh ${1:-}" >&2
     echo "" >&2
     exit 1
 fi
@@ -250,18 +250,18 @@ fi
 # service disabled (prerm disables it on upgrade): report it, but carry on and
 # still enable + start the gateway below.
 if ! APP_DIR="$APP_DIR" QUOTA_NO_APT=1 bash "$APP_DIR/scripts/setup_gateway_kali.sh"; then
-    echo "[netrex] WARNING: setup script reported an error - continuing; re-run" \
+    echo "[matrix] WARNING: setup script reported an error - continuing; re-run" \
          "'bash $APP_DIR/scripts/setup_gateway_kali.sh' and check the output" >&2
 fi
 systemctl daemon-reload 2>/dev/null || true
 
 log "enabling + starting $SERVICE"
-# (a box whose setup could not write netrex.service still has the old unit)
+# (a box whose setup could not write matrix.service still has the old unit)
 systemctl enable "$SERVICE" >/dev/null 2>&1 || systemctl enable quota-gateway >/dev/null 2>&1 || true
 if systemctl start "$SERVICE" 2>/dev/null || systemctl start quota-gateway 2>/dev/null; then
-    log "netrex started"
+    log "matrix started"
 else
-    echo "[netrex] WARNING: could not start netrex — check 'journalctl -u netrex'" >&2
+    echo "[matrix] WARNING: could not start matrix — check 'journalctl -u matrix'" >&2
 fi
 
 log "done. Dashboard: http://$(awk '/^[[:space:]]*gateway_ip:/{print $2}' "$CONF_DIR/config.yaml" 2>/dev/null || echo 192.168.2.1):8080"

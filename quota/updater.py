@@ -37,41 +37,28 @@ log = logging.getLogger("quota.updater")
 #: per-version notes (both are the release pipeline's outputs).
 DEFAULT_REPO = "MohamedKhaled8/Matrix"
 
-#: The project Matrix is built on (Netrex, formerly Quota Manager). Used only
-#: when a box is explicitly configured with one of these names: it asks the
-#: newer name first and falls back to the legacy one. Matrix itself never pulls
-#: releases from here - they would overwrite its own features.
-NEW_REPO = "UserJoo9/Netrex"
+#: ``apt_source`` moves a box whose apt source still names the old address.
+NEW_REPO = DEFAULT_REPO
 LEGACY_REPO = "UserJoo9/QuotaManager"
 
 
 def repo_candidates(configured: str) -> list[str]:
-    """Release repositories to try, in order (the first that answers wins).
+    """Release repositories to try: always exactly one, the configured name or
+    ``DEFAULT_REPO``. Another project's releases must never be installed here:
+    they would overwrite this project's own features."""
+    return [(configured or "").strip() or DEFAULT_REPO]
 
-    Empty means ``DEFAULT_REPO``. An upstream name expands to
-    ``[NEW_REPO, LEGACY_REPO]``. Any other value is used ALONE: a fork must never silently start
-    pulling the upstream project's releases. The first answer wins - the
-    versions of two candidates are deliberately never compared, so a stale or
-    unrelated repository under the other name can never out-vote the first.
-    """
-    known = {NEW_REPO.lower(), LEGACY_REPO.lower()}
-    name = (configured or "").strip()
-    if not name:
-        return [DEFAULT_REPO]
-    if name.lower() in known:
-        return [NEW_REPO, LEGACY_REPO]
-    return [name]
 
 #: package type -> deterministic asset name. The release
 #: pipeline names every asset this way, so a release with an empty asset list
 #: still resolves to a download URL. Assets are found by SUFFIX, never by name
 #: (every updater since 0.2 does the same), which is why the files could be
-#: renamed from ``quota-manager_*`` to ``netrex_*`` without breaking old boxes.
+#: renamed from ``quota-manager_*`` to ``matrix_*`` without breaking old boxes.
 ASSET_KINDS: dict[str, tuple[str, str]] = {
-    "deb": (".deb", "netrex_{v}_all.deb"),
-    "rpm": (".rpm", "netrex-{v}-1.noarch.rpm"),
-    "arch": (".pkg.tar.zst", "netrex-{v}-1-any.pkg.tar.zst"),
-    "tarball": (".tar.gz", "netrex-{v}.tar.gz"),
+    "deb": (".deb", "matrix_{v}_all.deb"),
+    "rpm": (".rpm", "matrix-{v}-1.noarch.rpm"),
+    "arch": (".pkg.tar.zst", "matrix-{v}-1-any.pkg.tar.zst"),
+    "tarball": (".tar.gz", "matrix-{v}.tar.gz"),
 }
 
 #: written by every installer (deb postinst, rpm %post, PKGBUILD, install.sh) so
@@ -652,7 +639,7 @@ class Updater:
         """(real name, download URL) of the release asset for ``kind``.
 
         The asset is found by SUFFIX, so the same code verifies old
-        ``quota-manager_*`` releases and new ``netrex_*`` ones: the checksum
+        ``quota-manager_*`` releases and new ``matrix_*`` ones: the checksum
         check binds to the real name of the asset actually downloaded, never
         to a name template. With an empty asset list, fall back to the
         deterministic name and the constructed download URL.
@@ -681,7 +668,7 @@ class Updater:
 
         # The package asset is found by suffix, so the checksum check binds
         # to the real name of the asset actually downloaded (old
-        # quota-manager_* releases and new netrex_* ones alike), never to a
+        # quota-manager_* releases and new matrix_* ones alike), never to a
         # name template.
         name, package_url = self._find_asset(release, latest, kind)
         if not package_url:

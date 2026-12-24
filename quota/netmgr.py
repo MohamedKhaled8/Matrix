@@ -143,7 +143,7 @@ class TopologyManager:
     * ``run_command(cmd, env) -> (returncode, stdout)`` — runs the applier
       (default: a subprocess; tests: a fake).
     * ``spawn_restart() -> None`` — schedules the detached self-restart
-      (default: a background ``systemctl restart netrex`` after ~2 s;
+      (default: a background ``systemctl restart matrix`` after ~2 s;
       tests: a no-op flag setter).
     * ``addr_cmd() -> str`` — ``ip -o -4 addr show`` output for uplink
       discovery (tests: canned output).

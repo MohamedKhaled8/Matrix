@@ -139,9 +139,9 @@ def test_preinst_snapshots_code_before_unpack():
 
 
 def test_other_package_formats_snapshot_too():
-    assert "%pre" in _read("packaging/rpm/netrex.spec.template") and "update_guard.sh" in _read("packaging/rpm/netrex.spec.template")
-    arch = _read("packaging/arch/netrex.install")
-    assert "update_guard.sh" in arch and "systemctl stop netrex quota-gateway" not in arch.split("pre_remove")[0]
+    assert "%pre" in _read("packaging/rpm/matrix.spec.template") and "update_guard.sh" in _read("packaging/rpm/matrix.spec.template")
+    arch = _read("packaging/arch/matrix.install")
+    assert "update_guard.sh" in arch and "systemctl stop matrix quota-gateway" not in arch.split("pre_remove")[0]
     assert "update_guard.sh" in _read("packaging/generic/install.sh")
 
 

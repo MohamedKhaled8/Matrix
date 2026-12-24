@@ -2,10 +2,10 @@
 # ===========================================================================
 #  Matrix rescue - the one command to run on the box when internet is lost
 # ---------------------------------------------------------------------------
-#    sudo netrex-rescue            show what state the box is in (safe, read-only)
-#    sudo netrex-rescue lan        go back to LAN mode: hang up PPPoE, use the router
-#    sudo netrex-rescue restore    put back the version saved before the last update
-#    sudo netrex-rescue full       restore, then LAN mode (only when an UPDATE broke the box;
+#    sudo matrix-rescue            show what state the box is in (safe, read-only)
+#    sudo matrix-rescue lan        go back to LAN mode: hang up PPPoE, use the router
+#    sudo matrix-rescue restore    put back the version saved before the last update
+#    sudo matrix-rescue full       restore, then LAN mode (only when an UPDATE broke the box;
 #                                  for a network problem use `lan` - `full` goes back a version)
 #
 #  Works from the box's own keyboard/SSH, with the dashboard down. Nothing here
@@ -14,7 +14,7 @@
 #  The update snapshot lives in /var/lib/quota-gateway/rollback/ (pending/ for an
 #  update in progress, last-good/ for the last one that worked). The result of
 #  the last update is /var/lib/quota-gateway/update-result.json.
-#  By hand, without this script:  sudo apt-get install ./netrex_<old-version>_all.deb
+#  By hand, without this script:  sudo apt-get install ./matrix_<old-version>_all.deb
 #  (the old .deb is on the GitHub release page) - see README "If internet is lost".
 # ===========================================================================
 set -u
@@ -23,11 +23,11 @@ APP_DIR="${APP_DIR:-/opt/quota-manager}"
 CONF="${CONF:-/etc/quota-gateway/config.yaml}"
 DB="${QUOTA_DB:-/var/lib/quota-gateway/quota.db}"
 GUARD="$APP_DIR/scripts/update_guard.sh"
-SERVICE="netrex"
-systemctl cat netrex.service >/dev/null 2>&1 || SERVICE="quota-gateway"
+SERVICE="matrix"
+systemctl cat matrix.service >/dev/null 2>&1 || SERVICE="quota-gateway"
 
-say() { echo "[netrex-rescue] $*"; }
-[ "$(id -u)" -eq 0 ] || { echo "run as root:  sudo netrex-rescue ${1:-}" >&2; exit 1; }
+say() { echo "[matrix-rescue] $*"; }
+[ "$(id -u)" -eq 0 ] || { echo "run as root:  sudo matrix-rescue ${1:-}" >&2; exit 1; }
 
 internet() { ping -c1 -W3 1.1.1.1 >/dev/null 2>&1 || ping -c1 -W3 8.8.8.8 >/dev/null 2>&1; }
 
@@ -39,7 +39,7 @@ do_status() {
     for d in pending last-good; do
         [ -d "/var/lib/quota-gateway/rollback/$d" ] && say "snapshot present: /var/lib/quota-gateway/rollback/$d"
     done
-    say "next: 'sudo netrex-rescue lan' (use the router) or 'sudo netrex-rescue full' (previous version + LAN)"
+    say "next: 'sudo matrix-rescue lan' (use the router) or 'sudo matrix-rescue full' (previous version + LAN)"
 }
 
 # config.yaml value under the `dhcp:` block (plain awk: works with any app version).
@@ -48,7 +48,7 @@ conf_dhcp() {
 }
 
 # LAN without the app's own code: used when the installed code is too old to
-# have quota/rescue.py (right after `netrex-rescue restore` went back to a
+# have quota/rescue.py (right after `matrix-rescue restore` went back to a
 # version from before this command existed). Hang up PPPoE, put the router
 # address + client gateway on the card, default route via the router, and save
 # topology=lan so the next start stays on the router.
@@ -100,7 +100,7 @@ do_lan() {
     systemctl enable --now dnsmasq >/dev/null 2>&1 || true
     systemctl start "$SERVICE" >/dev/null 2>&1 || true
     sleep 5
-    if internet; then say "internet is back (LAN mode)."; else say "still no internet: check the router and the cable, then run: sudo netrex-rescue"; [ "$rc" = 0 ] && rc=4; fi
+    if internet; then say "internet is back (LAN mode)."; else say "still no internet: check the router and the cable, then run: sudo matrix-rescue"; [ "$rc" = 0 ] && rc=4; fi
     return $rc
 }
 
@@ -109,8 +109,8 @@ do_restore() {
     say "restoring the version saved before the last update"
     bash "$GUARD" rollback manual-rescue
     # dpkg still lists the newer version after a rollback, so a plain
-    # `apt-get install ./netrex_X.deb` says "already the newest version".
-    say "to go forward again later: sudo apt-get install --reinstall ./netrex_<version>_all.deb"
+    # `apt-get install ./matrix_X.deb` says "already the newest version".
+    say "to go forward again later: sudo apt-get install --reinstall ./matrix_<version>_all.deb"
 }
 
 case "${1:-status}" in
@@ -118,5 +118,5 @@ case "${1:-status}" in
     lan) do_lan ;;
     restore) do_restore ;;
     full) do_restore; do_lan ;;
-    *) echo "usage: netrex-rescue [status|lan|restore|full]" >&2; exit 2 ;;
+    *) echo "usage: matrix-rescue [status|lan|restore|full]" >&2; exit 2 ;;
 esac

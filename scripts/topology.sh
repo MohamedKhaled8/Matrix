@@ -269,7 +269,7 @@ EOF
 }
 
 _dnsmasq_snapshot() {
-    local backup_dir=/var/backups/netrex
+    local backup_dir=/var/backups/matrix
     mkdir -p "$backup_dir"
     chmod 700 "$backup_dir"
     DNSMASQ_PENDING=1
@@ -371,7 +371,7 @@ _dnsmasq_exit_rollback() {
 }
 
 _dnsmasq_reload() {
-    local backup_dir=/var/backups/netrex old
+    local backup_dir=/var/backups/matrix old
     mkdir -p "$backup_dir"
     chmod 700 "$backup_dir"
     for old in /etc/dnsmasq.d/quota-gateway.conf.bak* \

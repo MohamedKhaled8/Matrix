@@ -14,7 +14,7 @@
 #    quota_arp_lock) for a clean slate, then rebuilds them exactly as the
 #    engine does. No other kernel state is touched.
 #  * Does NOT restart the app. After the replay: `systemctl restart
-#    netrex` to re-arm the real engine.
+#    matrix` to re-arm the real engine.
 #  * Ends with gw_blocked flushed (empty = box internet free), matching the
 #    state the engine's start() leaves behind — the toggle test just proves
 #    the command parses, it must not leave the box cut off.

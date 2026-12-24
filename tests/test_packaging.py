@@ -107,7 +107,7 @@ def test_release_workflow_exists_and_parses_as_yaml():
 def test_release_workflow_publishes_to_github_releases():
     text = _read(WORKFLOW)
     assert "softprops/action-gh-release" in text, "the .deb must go to GitHub Releases"
-    assert "dist/netrex_*.deb" in text
+    assert "dist/matrix_*.deb" in text
     assert "permissions:" in text and "contents: write" in text
 
 
@@ -184,8 +184,8 @@ def test_apt_repo_workflow_downloads_the_deb_from_releases():
     text = _read(APT_WORKFLOW)
     assert "gh release download" in text, \
         "the .deb must come from the GitHub Release asset (not a local build)"
-    assert "netrex_" in text and "_all.deb" in text, \
-        "the download must target netrex_<ver>_all.deb"
+    assert "matrix_" in text and "_all.deb" in text, \
+        "the download must target matrix_<ver>_all.deb"
     assert "GH_TOKEN" in text or "GITHUB_TOKEN" in text, \
         "gh must be authenticated with the Actions token"
 
@@ -247,7 +247,7 @@ def test_public_key_file_exists_and_is_not_ignored():
 def test_control_template_fields():
     text = _read(PACKAGING / "DEBIAN" / "control.template")
     fields = {
-        "Package": "netrex",
+        "Package": "matrix",
         "Version": "__VERSION__",  # rendered by the workflow
         "Architecture": "all",
         "Section": "net",
@@ -389,7 +389,7 @@ def test_generic_installer_is_safe_and_calls_shared_post_install():
 
 
 def test_rpm_spec_only_stops_service_on_real_erase():
-    text = _read(PACKAGING / "rpm" / "netrex.spec.template")
+    text = _read(PACKAGING / "rpm" / "matrix.spec.template")
     assert "BuildArch:      noarch" in text
     assert "post_install.sh rpm" in text
     pre = text.split("%preun", 1)[1].split("%postun", 1)[0]
@@ -399,26 +399,26 @@ def test_rpm_spec_only_stops_service_on_real_erase():
 
 
 def test_arch_install_hooks_and_pkgbuild():
-    hooks = _read(PACKAGING / "arch" / "netrex.install")
+    hooks = _read(PACKAGING / "arch" / "matrix.install")
     for fn in ("post_install", "post_upgrade", "pre_upgrade", "pre_remove"):
         assert fn + "()" in hooks
     assert "post_install.sh arch" in hooks
     pkgbuild = _read(PACKAGING / "arch" / "PKGBUILD")
     assert "arch=('any')" in pkgbuild
-    assert "install=netrex.install" in pkgbuild
+    assert "install=matrix.install" in pkgbuild
     assert "iproute2" in pkgbuild and "python-pip" in pkgbuild
 
 
 def test_release_workflow_builds_and_uploads_every_package_kind():
     wf = _read(REPO / ".github" / "workflows" / "release.yml")
     build = _read(PACKAGING / "build_packages.sh")
-    for needle in ("netrex-${VERSION}.tar.gz", "rpmbuild -bb",
+    for needle in ("matrix-${VERSION}.tar.gz", "rpmbuild -bb",
                    ".pkg.tar.zst", "dpkg-deb --build", "find \"$T\" -type l",
                    "chmod 755 \"$STAGE/DEBIAN/postinst\""):
         assert needle in build, needle
-    for needle in ("packaging/build_packages.sh", "dist/netrex_*.deb",
-                   "dist/netrex-*.tar.gz", "dist/netrex-*.rpm",
-                   "dist/netrex-*.pkg.tar.zst"):
+    for needle in ("packaging/build_packages.sh", "dist/matrix_*.deb",
+                   "dist/matrix-*.tar.gz", "dist/matrix-*.rpm",
+                   "dist/matrix-*.pkg.tar.zst"):
         assert needle in wf, needle
 
 
@@ -469,7 +469,7 @@ def test_installer_file_lists_ship_release_keyring():
     # Issue #128: the tarball installer also ships the renamed public key.
     text = _read(REPO / "packaging/generic/install.sh")
     items = re.search(r"^\s*for item in ([^;]+); do", text, re.M).group(1).split()
-    assert "netrex.gpg" in items and "quota-manager.gpg" in items
+    assert "matrix.gpg" in items and "quota-manager.gpg" in items
 
 
 def test_openwrt_installer_supports_apk_and_opkg():
@@ -485,7 +485,7 @@ def test_openwrt_installer_supports_apk_and_opkg():
     assert "pytest" in text, "dev-only packages must be filtered out on a router"
     for readme in ("README.md", "README_AR.md"):
         assert "install_openwrt.sh" in _read(REPO / readme)
-    init = _read(REPO / "scripts" / "netrex.openwrt")
+    init = _read(REPO / "scripts" / "matrix.openwrt")
     assert ".venv/bin/python" in init
 
 
@@ -587,27 +587,27 @@ def test_download_step_nothing_works_reports_not_finished(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Package rename: quota-manager -> netrex (0.6.0). Existing installs must move
+# Package rename: quota-manager -> matrix (0.6.0). Existing installs must move
 # over without losing anything, so every format declares the replacement.
 # --------------------------------------------------------------------------- #
 
 def test_deb_replaces_the_old_package_name():
     text = _read(PACKAGING / "DEBIAN" / "control.template")
-    # versioned, so the transitional quota-manager 0.6.0+ (which Depends: netrex)
-    # is not itself broken by netrex
+    # versioned, so the transitional quota-manager 0.6.0+ (which Depends: matrix)
+    # is not itself broken by matrix
     assert re.search(r"^Breaks:\s*quota-manager \(<< 0\.6\.0\)", text, re.M)
     assert re.search(r"^Replaces:\s*quota-manager \(<< 0\.6\.0\)", text, re.M)
     assert "Conflicts:" not in text, "Conflicts would make the transitional package unsatisfiable"
 
 
-def test_transitional_quota_manager_package_pulls_in_netrex():
+def test_transitional_quota_manager_package_pulls_in_matrix():
     text = _read(PACKAGING / "DEBIAN" / "transitional.control.template")
     assert re.search(r"^Package:\s*quota-manager$", text, re.M)
-    assert re.search(r"^Depends:\s*netrex \(>= __VERSION__\)", text, re.M)
+    assert re.search(r"^Depends:\s*matrix \(>= __VERSION__\)", text, re.M)
     assert re.search(r"^Version:\s*__VERSION__$", text, re.M)
     apt = _read(APT_WORKFLOW)
     assert "transitional.control.template" in apt
-    assert "pool/main/n/netrex" in apt, "the real package goes into its own pool dir"
+    assert "pool/main/m/matrix" in apt, "the real package goes into its own pool dir"
     assert "quota-manager_${VER}_all.deb" in apt, "the transitional deb keeps the old pool entry"
     release = _read(REPO / ".github" / "workflows" / "release.yml")
     assert "transitional" not in release, \
@@ -615,12 +615,12 @@ def test_transitional_quota_manager_package_pulls_in_netrex():
 
 
 def test_rpm_obsoletes_the_old_package_and_restarts_after_its_erase():
-    text = _read(PACKAGING / "rpm" / "netrex.spec.template")
-    assert re.search(r"^Name:\s+netrex$", text, re.M)
+    text = _read(PACKAGING / "rpm" / "matrix.spec.template")
+    assert re.search(r"^Name:\s+matrix$", text, re.M)
     assert re.search(r"^Obsoletes:\s+quota-manager < 0\.6\.0$", text, re.M)
     # the old package's %preun stops + disables the service after our %post ran
     post = text.split("%posttrans", 1)[1].split("%postun", 1)[0]
-    assert "systemctl enable netrex" in post and "systemctl start netrex" in post
+    assert "systemctl enable matrix" in post and "systemctl start matrix" in post
     assert "systemctl enable quota-gateway" in post, "an unmigrated old unit still answers to the old name"
 
 
@@ -633,42 +633,42 @@ def test_arch_package_keeps_its_pacman_name_so_old_updaters_can_upgrade_it():
     assert "conflicts=" not in pkgbuild
     build = _read(PACKAGING / "build_packages.sh")
     assert "pkgname = quota-manager" in build and "conflict" not in build
-    assert "dist/netrex-${VERSION}-1-any.pkg.tar.zst" in build
+    assert "dist/matrix-${VERSION}-1-any.pkg.tar.zst" in build
 
 
-def test_every_asset_is_named_netrex_but_installs_to_the_old_path():
+def test_every_asset_is_named_matrix_but_installs_to_the_old_path():
     build = _read(PACKAGING / "build_packages.sh")
-    for needle in ("dist/netrex_${VERSION}_all.deb", "dist/netrex-${VERSION}.tar.gz",
-                   "netrex-${VERSION}-1.noarch.rpm", "dist/netrex-${VERSION}-1-any.pkg.tar.zst"):
+    for needle in ("dist/matrix_${VERSION}_all.deb", "dist/matrix-${VERSION}.tar.gz",
+                   "matrix-${VERSION}-1.noarch.rpm", "dist/matrix-${VERSION}-1-any.pkg.tar.zst"):
         assert needle in build, needle
     assert "dist/quota-manager" not in build
     assert 'mkdir -p dist "$STAGE/DEBIAN" "$STAGE/opt/quota-manager"' in build
 
 
-def test_gateway_unit_is_netrex_service_with_the_old_name_as_alias():
-    """The real unit is netrex.service; quota-gateway stays as an alias so old
+def test_gateway_unit_is_matrix_service_with_the_old_name_as_alias():
+    """The real unit is matrix.service; quota-gateway stays as an alias so old
     package scripts (`systemctl stop quota-gateway`) keep working, and an old
     real quota-gateway.service file is replaced on update."""
     text = _read(REPO / "scripts" / "setup_gateway_kali.sh")
-    unit = text.split("cat > /etc/systemd/system/netrex.service <<EOF", 1)[1].split("\nEOF\n", 1)[0]
+    unit = text.split("cat > /etc/systemd/system/matrix.service <<EOF", 1)[1].split("\nEOF\n", 1)[0]
     assert "Alias=quota-gateway.service" in unit.split("[Install]", 1)[1]
-    assert "systemctl enable netrex" in text, "the alias link is created by enabling the unit"
+    assert "systemctl enable matrix" in text, "the alias link is created by enabling the unit"
     assert "Description=Matrix gateway" in unit
     # migration: the old real unit file is dropped BEFORE the new unit is enabled
     assert text.index("rm -f /etc/systemd/system/quota-gateway.service") < \
-        text.index("systemctl enable netrex")
+        text.index("systemctl enable matrix")
     prerm = _read(PACKAGING / "DEBIAN" / "prerm")
-    assert "netrex" in prerm and "quota-gateway" in prerm, "stop/disable under both names"
+    assert "matrix" in prerm and "quota-gateway" in prerm, "stop/disable under both names"
 
 
-def test_netrex_gpg_is_the_same_public_key_as_the_old_file_name():
+def test_matrix_gpg_is_the_same_public_key_as_the_old_file_name():
     """The key is published under the new name AND the old one (old install
     commands and old apt sources use quota-manager.gpg)."""
-    new = REPO / "netrex.gpg"
-    assert new.is_file(), "netrex.gpg must be committed at the repo root"
+    new = REPO / "matrix.gpg"
+    assert new.is_file(), "matrix.gpg must be committed at the repo root"
     assert new.read_bytes() == PUBLIC_KEY.read_bytes(), "same key, same bytes"
     apt = _read(APT_WORKFLOW)
-    assert "netrex.gpg" in apt and "quota-manager.gpg" in apt
+    assert "matrix.gpg" in apt and "quota-manager.gpg" in apt
 
 
 def test_readmes_install_this_project_from_its_own_repository():
@@ -679,7 +679,7 @@ def test_readmes_install_this_project_from_its_own_repository():
         assert "git clone https://github.com/MohamedKhaled8/Matrix.git" in text
         assert "sudo bash packaging/generic/install.sh" in text
         assert "UserJoo9.github.io" not in text
-        assert "apt-get install netrex" not in text
+        assert "apt-get install matrix" not in text
 
 
 def test_generic_installer_also_runs_from_a_git_checkout():

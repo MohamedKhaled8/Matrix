@@ -3,7 +3,7 @@
 # NOTE: any comment line (starting with '#') here is STRIPPED by the render
 # step — Debian control files don't allow comments, so don't comment out a
 # field as a "disabled" placeholder: it would never reach the built .deb.
-Package: netrex
+Package: matrix
 Version: __VERSION__
 Section: net
 Priority: optional

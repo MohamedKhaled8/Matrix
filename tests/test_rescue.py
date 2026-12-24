@@ -1,4 +1,4 @@
-"""netrex-rescue: the emergency switch back to LAN mode must work with the app down."""
+"""matrix-rescue: the emergency switch back to LAN mode must work with the app down."""
 import os
 import shutil
 import sqlite3
@@ -58,22 +58,22 @@ def test_lan_rescue_failure_stops_dial_and_keeps_config(box, monkeypatch):
 
 
 def test_rescue_script_is_valid_and_documented():
-    script = REPO / "scripts" / "netrex-rescue.sh"
+    script = REPO / "scripts" / "matrix-rescue.sh"
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     text = script.read_text(encoding="utf-8")
     for word in ("lan", "restore", "full", "rollback", "/var/lib/quota-gateway/rollback"):
         assert word in text
     post = (REPO / "scripts" / "post_install.sh").read_text(encoding="utf-8")
-    assert "/usr/local/sbin/netrex-rescue" in post
+    assert "/usr/local/sbin/matrix-rescue" in post
 
 
 
 def test_rescue_command_is_a_copy_not_a_symlink_into_the_app():
     """`restore` puts back older code; a version without the script took the
-    command with it ("netrex-rescue: command not found" while offline)."""
+    command with it ("matrix-rescue: command not found" while offline)."""
     post = (REPO / "scripts" / "post_install.sh").read_text(encoding="utf-8")
-    assert 'install -m 755 "$APP_DIR/scripts/netrex-rescue.sh" /usr/local/sbin/netrex-rescue' in post
-    assert "ln -sf \"$APP_DIR/scripts/netrex-rescue.sh\"" not in post
+    assert 'install -m 755 "$APP_DIR/scripts/matrix-rescue.sh" /usr/local/sbin/matrix-rescue' in post
+    assert "ln -sf \"$APP_DIR/scripts/matrix-rescue.sh\"" not in post
 
 
 def test_lan_rescue_works_without_the_apps_rescue_module(tmp_path):
@@ -103,7 +103,7 @@ def test_lan_rescue_works_without_the_apps_rescue_module(tmp_path):
     con.close()
     app = tmp_path / "app"
     (app / "quota").mkdir(parents=True)          # old code: no rescue.py
-    script = (REPO / "scripts" / "netrex-rescue.sh").read_text(encoding="utf-8")
+    script = (REPO / "scripts" / "matrix-rescue.sh").read_text(encoding="utf-8")
     script = script.replace('[ "$(id -u)" -eq 0 ] ||', "true ||").replace("sleep 5", ":")
     (tmp_path / "rescue.sh").write_text(script)
     env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", CALLS=str(log),

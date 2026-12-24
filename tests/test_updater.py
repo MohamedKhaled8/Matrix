@@ -267,7 +267,7 @@ def test_install_uses_release_asset_url():
     # no assets -> constructed URL fallback
     assert up._find_deb_url({}, "0.3.1") == (
         "https://github.com/MohamedKhaled8/Matrix/releases/download/"
-        "v0.3.1/netrex_0.3.1_all.deb")
+        "v0.3.1/matrix_0.3.1_all.deb")
 
 
 def test_check_now_refuses_when_disabled():
@@ -327,10 +327,10 @@ def test_detect_install_kind_marker_then_package_manager(tmp_path):
 
 
 @pytest.mark.parametrize("kind,name", [
-    ("deb", "netrex_0.3.1_all.deb"),
-    ("rpm", "netrex-0.3.1-1.noarch.rpm"),
-    ("arch", "netrex-0.3.1-1-any.pkg.tar.zst"),
-    ("tarball", "netrex-0.3.1.tar.gz")])
+    ("deb", "matrix_0.3.1_all.deb"),
+    ("rpm", "matrix-0.3.1-1.noarch.rpm"),
+    ("arch", "matrix-0.3.1-1-any.pkg.tar.zst"),
+    ("tarball", "matrix-0.3.1.tar.gz")])
 def test_asset_url_per_kind(kind, name):
     up = Updater(FakeDb(), current_version="0.2.0", install_kind=kind)
     release = {"assets": [
@@ -406,14 +406,10 @@ def _answers(table):
     return fetch
 
 
-def test_repo_candidates_known_names_expand_custom_stays_alone():
-    from quota.updater import LEGACY_REPO, NEW_REPO, repo_candidates
-    both = [NEW_REPO, LEGACY_REPO]
-    assert repo_candidates("UserJoo9/QuotaManager") == both
-    assert repo_candidates("userjoo9/netrex") == both
-    # empty = this project only, never the upstream releases
+def test_exactly_one_repository_is_ever_asked():
+    from quota.updater import repo_candidates
     assert repo_candidates("") == ["MohamedKhaled8/Matrix"]
-    # a fork must never silently start pulling the upstream project's releases
+    assert repo_candidates("MohamedKhaled8/Matrix") == ["MohamedKhaled8/Matrix"]
     assert repo_candidates("someone/fork") == ["someone/fork"]
 
 
@@ -426,54 +422,16 @@ def test_default_updates_come_only_from_this_project():
     assert fetch.asked == ["MohamedKhaled8/Matrix"]
 
 
-def test_new_name_is_asked_first_and_wins():
-    fetch = _answers({"UserJoo9/Netrex": RELEASE, "UserJoo9/QuotaManager": OSError("x")})
-    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
-                 fetch_text=lambda url, timeout=20: CHANGELOG)
-    st = run(up.check_now())
-    assert st["latest_version"] == "0.3.1"
-    assert fetch.asked == ["UserJoo9/Netrex"]       # the legacy name is never needed
-    assert up.repo == "UserJoo9/Netrex"
-
-
-def test_before_the_rename_the_legacy_name_answers():
-    """The new repository does not exist yet (404): the same build must keep
-    updating from the legacy name, and every follow-up URL uses it."""
-    fetch = _answers({"UserJoo9/Netrex": OSError("HTTP Error 404: Not Found"),
-                      "UserJoo9/QuotaManager": {"tag_name": "v0.3.1", "assets": []}})
-    texts = []
-    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
-                 fetch_text=lambda url, timeout=20: texts.append(url) or CHANGELOG,
-                 install_kind="deb")
-    st = run(up.check_now())
-    assert st["available"] is True and st["error"] == ""
-    assert fetch.asked == ["UserJoo9/Netrex", "UserJoo9/QuotaManager"]
-    assert up.repo == "UserJoo9/QuotaManager"
-    assert "UserJoo9/QuotaManager/main/CHANGELOG.md" in texts[0]
-    url = up._find_asset_url({"assets": []}, "0.3.1", "deb")
-    assert url.startswith("https://github.com/UserJoo9/QuotaManager/releases/download/v0.3.1/")
-
-
-def test_versions_of_two_repositories_are_never_compared():
-    """First answer wins: a newer tag under the second name is ignored."""
-    old = {"tag_name": "v9.9.9", "assets": []}
-    fetch = _answers({"UserJoo9/Netrex": RELEASE, "UserJoo9/QuotaManager": old})
-    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
-                 fetch_text=lambda url, timeout=20: CHANGELOG)
-    assert run(up.check_now())["latest_version"] == "0.3.1"
-
-
-def test_both_names_failing_reports_the_error_and_keeps_last_known():
+def test_a_failed_check_reports_the_error_and_keeps_last_known():
     db = FakeDb()
     ok = Updater(db, current_version="0.2.0", fetch_json=lambda url, timeout=20: RELEASE,
                  fetch_text=lambda url, timeout=20: CHANGELOG)
     run(ok.check_now())
-    fetch = _answers({"UserJoo9/Netrex": OSError("offline"),
-                      "UserJoo9/QuotaManager": OSError("offline too")})
-    down = Updater(db, repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch)
+    fetch = _answers({"MohamedKhaled8/Matrix": OSError("offline")})
+    down = Updater(db, current_version="0.2.0", fetch_json=fetch)
     st = run(down.check_now())
     assert st["available"] is True and "offline" in st["error"]
-    assert fetch.asked == ["UserJoo9/Netrex", "UserJoo9/QuotaManager"]
+    assert fetch.asked == ["MohamedKhaled8/Matrix"]
 
 
 def test_custom_repo_is_the_only_one_asked():
@@ -488,7 +446,7 @@ def test_custom_repo_is_the_only_one_asked():
     # what a release published before the rename carries ...
     ["quota-manager_0.5.11_all.deb"],
     # ... and after it: the real asset is found by its suffix, whatever it is called
-    ["netrex_0.6.0_all.deb"],
+    ["matrix_0.6.0_all.deb"],
 ])
 def test_asset_is_found_by_suffix_not_by_name(names):
     up = Updater(FakeDb(), current_version="0.5.0", install_kind="deb")
@@ -546,7 +504,7 @@ def test_unverified_update_never_reaches_installer(signed_release, damage, monke
     elif damage == "changed manifest":
         signed_release["SHA256SUMS"] += b"\n"
     else:
-        signed_release["netrex_0.3.1_all.deb"] += b"changed"
+        signed_release["matrix_0.3.1_all.deb"] += b"changed"
     up, installations = _test_release_updater(signed_release)
     run(up.check_now())
 
@@ -564,7 +522,7 @@ def test_valid_signed_package_reaches_installer_and_temp_files_are_removed(signe
     result = run(up.install_latest())
 
     assert result == {"ok": True, "version": "0.3.1"}
-    assert [path.name for path in installations] == ["netrex_0.3.1_all.deb"]
+    assert [path.name for path in installations] == ["matrix_0.3.1_all.deb"]
     assert not installations[0].parent.exists()
     assert run(up.state())["last_install"]
 
@@ -572,10 +530,10 @@ def test_valid_signed_package_reaches_installer_and_temp_files_are_removed(signe
 def test_release_script_signs_all_four_packages(tmp_path, release_signer):
     gpg, keyring = release_signer
     filenames = [
-        "netrex_0.3.1_all.deb",
-        "netrex-0.3.1.tar.gz",
-        "netrex-0.3.1-1.noarch.rpm",
-        "netrex-0.3.1-1-any.pkg.tar.zst",
+        "matrix_0.3.1_all.deb",
+        "matrix-0.3.1.tar.gz",
+        "matrix-0.3.1-1.noarch.rpm",
+        "matrix-0.3.1-1-any.pkg.tar.zst",
     ]
     for name in filenames:
         (tmp_path / name).write_text(name, encoding="ascii")
@@ -674,11 +632,11 @@ def test_interrupted_installer_gives_a_message_and_keeps_the_package(tmp_path, m
     assert ok is False and "interrupted" in out and "quota-update-install" in out
 
     staged = Path(updater._make_stage_dir())
-    (staged / "netrex.deb").write_text("x")
+    (staged / "matrix.deb").write_text("x")
     # a failed install never deletes what the installer unit may still read
     up2 = Updater("x", run_command=lambda argv, timeout=15: (143, ""))
-    assert up2._install_deb(str(staged / "netrex.deb"))[0] is False
-    assert (staged / "netrex.deb").exists()
+    assert up2._install_deb(str(staged / "matrix.deb"))[0] is False
+    assert (staged / "matrix.deb").exists()
     # the next attempt (or a clean install) cleans it up
     updater._purge_stage_dirs()
     assert not staged.exists()

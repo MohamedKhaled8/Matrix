@@ -32,8 +32,8 @@ pre_upgrade() {
 }
 
 pre_remove() {
-    systemctl stop netrex quota-gateway 2>/dev/null || true
-    systemctl disable netrex quota-gateway 2>/dev/null || true
+    systemctl stop matrix quota-gateway 2>/dev/null || true
+    systemctl disable matrix quota-gateway 2>/dev/null || true
 }
 
 post_remove() {

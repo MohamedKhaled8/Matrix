@@ -31,9 +31,6 @@
   <a href="README_AR.md"><b>العربية</b></a>
 </p>
 
-> [!NOTE]
-> **Matrix is built on [Netrex](https://github.com/UserJoo9/Netrex)** (formerly Quota Manager) and adds a **Saving** page: video saver, ping protection, and the speed and video quality of each device in one place. The service and commands on the box are still called `netrex`.
-
 <p align="center">
   <img src="docs/screenshots/overview-en.png" alt="Matrix dashboard — overview" width="100%">
 </p>
@@ -138,7 +135,7 @@ ping -c2 192.168.1.1           # your router; around 1 ms on a cable, several ms
 sudo nft list counters | grep -A2 q_up_192_168_2   # bytes grow while a phone browses
 ```
 
-The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart netrex`.
+The card is found automatically (the one holding `192.168.2.1`), so a different name such as `ens34` is fine. After changing the VM's network, restart with `sudo systemctl restart matrix`.
 
 **Devices have no internet for 2-3 minutes after the VM or the computer restarts?** The service is up, but the bridge on the Windows side takes a while to come back. These VMware settings fix or reduce it:
 
@@ -284,19 +281,19 @@ One-click updates from the dashboard (**System → Updates**) start working once
 Do this on the box itself (keyboard and screen, or SSH). Your users, devices and usage data are kept.
 
 ```bash
-sudo netrex-rescue          # look at the state first (changes nothing)
-sudo netrex-rescue full     # put back the version saved before the update, then LAN mode (behind your router)
-sudo netrex-rescue lan      # only hang up PPPoE and use the router, keep this version
-sudo netrex-rescue restore  # only put back the saved version
+sudo matrix-rescue          # look at the state first (changes nothing)
+sudo matrix-rescue full     # put back the version saved before the update, then LAN mode (behind your router)
+sudo matrix-rescue lan      # only hang up PPPoE and use the router, keep this version
+sudo matrix-rescue restore  # only put back the saved version
 ```
 
-If `netrex-rescue` is missing or the box will not start it, install again from the `Matrix` folder: `sudo bash packaging/generic/install.sh`.
+If `matrix-rescue` is missing or the box will not start it, install again from the `Matrix` folder: `sudo bash packaging/generic/install.sh`.
 The saved copy lives in `/var/lib/quota-gateway/rollback/` (`pending/` while an update runs, `last-good/` after a good one) and the result of the last update is `/var/lib/quota-gateway/update-result.json`. The same steps are shown in **System → Updates**.
 
 Your data lives in `/var/lib/quota-gateway/quota.db`. To back it up (safe while the gateway is running):
 
 ```bash
-sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.db').backup(sqlite3.connect('/root/netrex-backup.db'))"
+sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.db').backup(sqlite3.connect('/root/matrix-backup.db'))"
 ```
 
 Don't just copy `quota.db` with `cp` while the gateway runs: recent changes may still sit in a side file and the copy can come out broken. Restoring a backup is in the [backup and restore guide](Structure_README.md#sqlite-backup-and-restore).
@@ -309,7 +306,7 @@ Don't just copy `quota.db` with `cp` while the gateway runs: recent changes may 
 | Device has internet but isn't counted | Turn off IPv6 / Router Advertisement on the router |
 | A computer has no internet and shows under *Unmanaged devices* | It uses a **manually typed IP**. Set it to obtain an IP **automatically (DHCP)**; to keep one fixed address, reserve it for that device in the dashboard instead |
 | Running in a VM: devices connect but no internet, counters stay 0 | The VM is bridged to Wi-Fi. Bridge it to the **Ethernet** card (see [virtual machine](#windows--mac-virtual-machine)) |
-| Everything stopped after a reboot | `sudo systemctl enable --now netrex` |
+| Everything stopped after a reboot | `sudo systemctl enable --now matrix` |
 | Forgot the password | Ask in an issue, or see the developer guide below |
 | Speed limits do nothing | Network page → turn shaping on and enter your real line speed |
 | Video looks poor on one device | Saving page → *Each device* → raise its video quality |

@@ -34,7 +34,7 @@ log = logging.getLogger("quota.migration")
 
 PORT = 47820
 GROUP6 = "ff02::4e58"
-PROTO = "netrex-disco/1"
+PROTO = "matrix-disco/1"
 MAX_DATAGRAM = 1400
 _SKIP_PREFIXES = ("lo", "ppp", "tun", "tap", "wg", "tailscale", "quota-vpn",
                   "ifb", "docker", "veth", "virbr", "sing")

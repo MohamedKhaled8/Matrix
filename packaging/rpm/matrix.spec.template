@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 %global __strip /bin/true
 
-Name:           netrex
+Name:           matrix
 Version:        __VERSION__
 Release:        1
 Summary:        Fair-split metered-internet quota gateway
@@ -75,8 +75,8 @@ bash /opt/quota-manager/scripts/post_install.sh rpm || true
 # erase ($1 = 0); an upgrade must not stop/disable the freshly started service.
 %preun
 if [ "$1" -eq 0 ]; then
-    systemctl stop netrex quota-gateway 2>/dev/null || true
-    systemctl disable netrex quota-gateway 2>/dev/null || true
+    systemctl stop matrix quota-gateway 2>/dev/null || true
+    systemctl disable matrix quota-gateway 2>/dev/null || true
 fi
 exit 0
 
@@ -86,9 +86,9 @@ exit 0
 # gateway back up here. Harmless on a normal install/upgrade (already running).
 %posttrans
 systemctl daemon-reload 2>/dev/null || true
-# netrex.service (quota-gateway is its alias); an old unit only knows the old name
-systemctl enable netrex 2>/dev/null || systemctl enable quota-gateway 2>/dev/null || true
-systemctl start netrex 2>/dev/null || systemctl start quota-gateway 2>/dev/null || true
+# matrix.service (quota-gateway is its alias); an old unit only knows the old name
+systemctl enable matrix 2>/dev/null || systemctl enable quota-gateway 2>/dev/null || true
+systemctl start matrix 2>/dev/null || systemctl start quota-gateway 2>/dev/null || true
 exit 0
 
 %postun

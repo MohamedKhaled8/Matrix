@@ -23,7 +23,7 @@ log = logging.getLogger("quota.power_policy")
 RunCommand = Callable[[list[str]], tuple[int, str]]
 
 LOGIND_DROPIN_DIR = Path("/etc/systemd/logind.conf.d")
-DROPIN_NAME = "netrex-nosleep.conf"
+DROPIN_NAME = "matrix-nosleep.conf"
 
 #: Identical to what scripts/setup_gateway_kali.sh writes (kept in sync by a test).
 DROPIN_CONTENT = (

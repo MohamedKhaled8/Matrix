@@ -31,13 +31,6 @@
   <a href="README.md"><b>English</b></a>
 </p>
 
-<div dir="rtl">
-
-> [!NOTE]
-> **Matrix مبني على [Netrex](https://github.com/UserJoo9/Netrex)** (كان اسمه Quota Manager)، وزاد عليه صفحة **التوفير**: توفير الفيديو، وحماية البنج، وسرعة وجودة فيديو كل جهاز في مكان واحد. اسم الخدمة والأوامر على الجهاز لسه `netrex`.
-
-</div>
-
 <p align="center">
   <img src="docs/screenshots/overview-ar.png" alt="لوحة تحكم Matrix — نظرة عامة" width="100%">
 </p>
@@ -146,7 +139,7 @@ ping -c2 192.168.1.1           # الراوتر؛ حوالي 1ms بالكابل 
 sudo nft list counters | grep -A2 q_up_192_168_2   # الـ bytes بتزيد وموبايل بيتصفح
 ```
 
-الكارت بيتلاقى أوتوماتيك (اللي عليه `192.168.2.1`)، فلو اسمه مختلف زي `ens34` عادي. بعد ما تغيّر شبكة الآلة شغّل `sudo systemctl restart netrex`.
+الكارت بيتلاقى أوتوماتيك (اللي عليه `192.168.2.1`)، فلو اسمه مختلف زي `ens34` عادي. بعد ما تغيّر شبكة الآلة شغّل `sudo systemctl restart matrix`.
 
 **الأجهزة بتفضل من غير إنترنت دقيقتين أو تلاتة بعد ريستارت الآلة أو الكمبيوتر؟** الخدمة بتكون شغالة، بس الـ bridge في ناحية ويندوز بياخد وقت يرجع. إعدادات VMware دي بتحل المشكلة أو بتقلّلها:
 
@@ -307,15 +300,15 @@ sudo bash packaging/generic/install.sh --uninstall           # إزالة مع �
 </div>
 
 ```bash
-sudo netrex-rescue          # شوف الحالة الأول (مابيغيّرش حاجة)
-sudo netrex-rescue full     # يرجّع النسخة المحفوظة قبل التحديث وبعدين وضع LAN (ورا الراوتر)
-sudo netrex-rescue lan      # يقفل PPPoE ويستخدم الراوتر بس، ويسيب النسخة دي
-sudo netrex-rescue restore  # يرجّع النسخة المحفوظة بس
+sudo matrix-rescue          # شوف الحالة الأول (مابيغيّرش حاجة)
+sudo matrix-rescue full     # يرجّع النسخة المحفوظة قبل التحديث وبعدين وضع LAN (ورا الراوتر)
+sudo matrix-rescue lan      # يقفل PPPoE ويستخدم الراوتر بس، ويسيب النسخة دي
+sudo matrix-rescue restore  # يرجّع النسخة المحفوظة بس
 ```
 
 <div dir="rtl">
 
-لو `netrex-rescue` مش موجود أو الجهاز مش راضي يشغّله، ثبّت تاني من فولدر `Matrix`: `sudo bash packaging/generic/install.sh`.
+لو `matrix-rescue` مش موجود أو الجهاز مش راضي يشغّله، ثبّت تاني من فولدر `Matrix`: `sudo bash packaging/generic/install.sh`.
 النسخة المحفوظة في `/var/lib/quota-gateway/rollback/` (`pending/` أثناء التحديث و`last-good/` بعد تحديث ناجح) ونتيجة آخر تحديث في `/var/lib/quota-gateway/update-result.json`. نفس الخطوات ظاهرة في **النظام ← التحديثات**.
 
 بياناتك موجودة في `/var/lib/quota-gateway/quota.db`. عشان تاخد نسخة احتياطية منها (آمن والبوابة شغالة):
@@ -323,7 +316,7 @@ sudo netrex-rescue restore  # يرجّع النسخة المحفوظة بس
 </div>
 
 ```bash
-sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.db').backup(sqlite3.connect('/root/netrex-backup.db'))"
+sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.db').backup(sqlite3.connect('/root/matrix-backup.db'))"
 ```
 
 <div dir="rtl">
@@ -338,7 +331,7 @@ sudo python3 -c "import sqlite3; sqlite3.connect('/var/lib/quota-gateway/quota.d
 | الجهاز عليه إنترنت بس مش بيتحسب | اقفل IPv6 / Router Advertisement في الراوتر |
 | كمبيوتر مفيش عليه إنترنت وظاهر في *أجهزة غير مُدارة* | بيستخدم **IP مكتوب يدوي**. خلّيه ياخد IP **أوتوماتيك (DHCP)**؛ ولو عايزه ثابت احجز له العنوان من اللوحة بدل ما تكتبه على الجهاز |
 | شغّال في VM: الأجهزة بتتوصل بس مفيش إنترنت والعدّادات صفر | الآلة عاملة Bridge على الواي فاي. خلّيها على كارت **الإيثرنت** (شوف [آلة افتراضية](#ويندوز--ماك-آلة-افتراضية)) |
-| كله وقف بعد إعادة التشغيل | `sudo systemctl enable --now netrex` |
+| كله وقف بعد إعادة التشغيل | `sudo systemctl enable --now matrix` |
 | نسيت كلمة السر | افتح issue، أو شوف دليل المطورين تحت |
 | حدود السرعة مش بتشتغل | صفحة الشبكة ← شغّل التحكم في السرعة وادخل سرعة خطك الحقيقية |
 | الفيديو شكله وحش على جهاز معيّن | صفحة التوفير ← *كل جهاز لوحده* ← علّي جودة الفيديو بتاعته |

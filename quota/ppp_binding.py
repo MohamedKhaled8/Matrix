@@ -90,7 +90,7 @@ def reconcile_ppp_interface(
     new_service = old_service
     if old_service is not None:
         new_service = re.sub(
-            r"(?m)^Description=(?:Quota Manager|Netrex|Matrix) PPPoE WAN \(dial .+? -> ppp0\)$",
+            r"(?m)^Description=(?:Quota Manager|Matrix) PPPoE WAN \(dial .+? -> ppp0\)$",
             f"Description=Matrix PPPoE WAN (dial {wan_interface} -> ppp0)",
             old_service,
         )

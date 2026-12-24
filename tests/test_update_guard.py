@@ -29,7 +29,7 @@ bad() { grep -q BAD "$APP_DIR/quota/version.py" 2>/dev/null; }
 case "$cmd" in
   start|restart)
     case "$unit" in
-      netrex|quota-gateway)
+      matrix|quota-gateway)
         if bad && [ -z "$ROLLBACK_STILL_BAD" ] || [ -n "$ALWAYS_BAD" ]; then echo inactive > "$STATE/$unit"; exit 1; fi
         [ -f "$STATE/svc_dead" ] && { echo inactive > "$STATE/$unit"; exit 1; }
         echo active > "$STATE/$unit" ;;
@@ -86,7 +86,7 @@ def box(tmp_path):
         "dhcp:\n  gateway_ip: 192.168.2.1\n  topology: lan\nshaping: {enabled: true, interface: lan0}\n"
         "web:\n  host: 0.0.0.0\n  port: 8080\n")
     (etc / "systemd/system").mkdir(parents=True)
-    (etc / "systemd/system/netrex.service").write_text("[Service]\nExecStart=old\n")
+    (etc / "systemd/system/matrix.service").write_text("[Service]\nExecStart=old\n")
     (etc / "systemd/system/quota-wan-ppp.service").write_text("[Service]\nExecStart=pppd old\n")
     (etc / "dnsmasq.d").mkdir()
     (etc / "dnsmasq.d/quota-gateway.conf").write_text("interface=lan0\n")
@@ -95,7 +95,7 @@ def box(tmp_path):
     (etc / "NetworkManager/system-connections").mkdir(parents=True)
     (etc / "NetworkManager/system-connections/lan.nmconnection").write_text("[ipv4]\naddress1=192.168.2.1/24\n")
     (root / "var/lib/quota-gateway").mkdir(parents=True)
-    for unit in ("netrex", "dnsmasq"):
+    for unit in ("matrix", "dnsmasq"):
         (state / unit).write_text("active")
 
     env = dict(os.environ)
@@ -105,7 +105,7 @@ def box(tmp_path):
         "GUARD_ROOTFS": str(root),
         "APP_DIR": str(app),
         "CONF_DIR": str(etc / "quota-gateway"),
-        "GUARD_SERVICES": "netrex",
+        "GUARD_SERVICES": "matrix",
         "GUARD_SERVICE_WAIT": "2", "GUARD_INTERNET_WAIT": "3",
         "GUARD_STABLE_SECS": "0", "GUARD_POLL": "1", "GUARD_PKG_WAIT": "0",
         "GUARD_DASH_CMD": "true",
@@ -131,8 +131,8 @@ def box(tmp_path):
 
     def restart():
         """what the postinst does at the end: start the new version"""
-        subprocess.run(["systemctl", "stop", "netrex"], env=env)
-        subprocess.run(["systemctl", "start", "netrex"], env=env)
+        subprocess.run(["systemctl", "stop", "matrix"], env=env)
+        subprocess.run(["systemctl", "start", "matrix"], env=env)
 
     def bad_update():
         """what a broken release does: new code, new config, a new unit"""
@@ -140,7 +140,7 @@ def box(tmp_path):
         (app / "run.py").write_text("print('new')\n")
         (app / "new_file.py").write_text("x")
         (etc / "quota-gateway/config.yaml").write_text("dhcp:\n  gateway_ip: 192.168.2.1\nshaping: {interface: lan0}\n")
-        (etc / "systemd/system/netrex.service").write_text("[Service]\nExecStart=new\n")
+        (etc / "systemd/system/matrix.service").write_text("[Service]\nExecStart=new\n")
         (etc / "dnsmasq.d/quota-new.conf").write_text("new\n")
         restart()
     b.bad_update = bad_update
@@ -181,7 +181,7 @@ def test_snapshot_contents(box):
     meta = (p / "meta.env").read_text()
     assert "had_internet=yes" in meta and "from_version=0.6.6" in meta
     # armed safety timer
-    assert "systemd-run --quiet --unit=netrex-update-deadman" in box.calls()
+    assert "systemd-run --quiet --unit=matrix-update-deadman" in box.calls()
 
 
 def test_service_down_rolls_back_code_config_and_units(box):
@@ -198,10 +198,10 @@ def test_service_down_rolls_back_code_config_and_units(box):
     assert (box.app / ".venv/bin/python").exists() and (box.app / "data/keep.txt").read_text() == "keep"
     # config + unit restored, file added by the update removed
     assert "topology: lan" in (box.etc / "quota-gateway/config.yaml").read_text()
-    assert "ExecStart=old" in (box.etc / "systemd/system/netrex.service").read_text()
+    assert "ExecStart=old" in (box.etc / "systemd/system/matrix.service").read_text()
     assert not (box.etc / "dnsmasq.d/quota-new.conf").exists()
     assert "systemctl daemon-reload" in box.calls()
-    assert (box.state / "netrex").read_text().strip() == "active"
+    assert (box.state / "matrix").read_text().strip() == "active"
     # the PPPoE unit and the LAN profile were unchanged -> never restarted/reloaded
     assert "restart quota-wan-ppp" not in box.calls()
     assert "nmcli connection reload" not in box.calls()
@@ -303,16 +303,16 @@ def test_kick_starts_detached_watch_only_when_armed(box):
     box.run("snapshot", "all")
     (box.root / "run/systemd/system").mkdir(parents=True)
     box.run("kick")
-    assert "--unit=netrex-update-watch" in box.calls()
+    assert "--unit=matrix-update-watch" in box.calls()
 
 
 def test_install_unit_is_conditional_on_pending(box):
     (box.etc / "systemd/system").mkdir(exist_ok=True)
     box.run("snapshot", "all")
     box.run("install-unit")
-    unit = (box.etc / "systemd/system/netrex-update-guard.service").read_text()
+    unit = (box.etc / "systemd/system/matrix-update-guard.service").read_text()
     assert "ConditionPathExists=" in unit and "pending/armed" in unit and "guard.sh watch" in unit
-    assert "enable netrex-update-guard.service" in box.calls()
+    assert "enable matrix-update-guard.service" in box.calls()
 
 
 def test_script_is_valid_bash():

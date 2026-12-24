@@ -20,18 +20,18 @@ log = logging.getLogger("quota.migration")
 
 @dataclass
 class PreflightResult:
-    netrex_peers: list[dict] = field(default_factory=list)
+    matrix_peers: list[dict] = field(default_factory=list)
     dhcp_offers: list[dict] = field(default_factory=list)
     gateway_ip_owner: str = ""
 
     @property
     def conflict(self) -> bool:
-        return bool(any(p.get("serving") for p in self.netrex_peers)
+        return bool(any(p.get("serving") for p in self.matrix_peers)
                     or self.dhcp_offers or self.gateway_ip_owner)
 
     def lines(self) -> list[str]:
         out = []
-        for p in self.netrex_peers:
+        for p in self.matrix_peers:
             out.append(f"Matrix '{p['hostname']}' at {p['addr']} - role {p['role']}, "
                        f"installed {p['installed_at'] or 'unknown'}, "
                        f"{'SERVING' if p['serving'] else 'not serving'}")
@@ -52,7 +52,7 @@ async def run_preflight(store, *, lan_iface: str, gateway_ip: str, version: str 
         res.dhcp_offers = [o.__dict__ for o in offers]
         if gateway_ip:
             res.gateway_ip_owner = await asyncio.to_thread(probes.arp_probe, lan_iface, gateway_ip)
-    res.netrex_peers = [p.public() for p in await peers_task]
+    res.matrix_peers = [p.public() for p in await peers_task]
     for line in res.lines():
         log.warning("preflight: %s", line)
     return res

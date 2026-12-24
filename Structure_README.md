@@ -1,43 +1,40 @@
 # Matrix — Developer Guide
 
-> **Naming.** Matrix is built on *Netrex* (github.com/UserJoo9/Netrex), which was
-> called *Quota Manager* before. The `netrex` service, packages and commands keep
-> that name so nothing on an installed box breaks.
+> **Naming.** The project was called *Quota Manager* before.
 > Only user-facing names changed. Every internal identifier keeps the old name
 > on purpose: `/opt/quota-manager`, the
 > `quota-wan-ppp` service, `/etc/quota-gateway`,
 > `/var/lib/quota-gateway`, the `quota_*` nftables tables, the
-> signing key itself (the public key is published as `netrex.gpg` AND, byte-identical,
+> signing key itself (the public key is published as `matrix.gpg` AND, byte-identical,
 > as `quota-manager.gpg` for old installs and updaters), the apt
 > `Origin`/`Label: Quota Manager` (apt refuses a repo whose Origin/Label changed
 > without `--allow-releaseinfo-change`), and the passkey `USER_ID` (changing it
 > orphans registered passkeys). The updater asks only
-> `MohamedKhaled8/Matrix` (a box configured with an upstream name still tries
-> `UserJoo9/Netrex`, then `UserJoo9/QuotaManager`); `quota/apt_source.py` moves 0.5.8+
-> boxes from `UserJoo9.github.io/QuotaManager` to `UserJoo9.github.io/Netrex`
+> `MohamedKhaled8/Matrix`; `quota/apt_source.py` moves 0.5.8+
+> boxes from `UserJoo9.github.io/QuotaManager` to `MohamedKhaled8.github.io/Matrix`
 > once the new Pages site serves the repo.
 >
-> **Packages (0.6.0).** The packages and release assets are named `netrex`
-> (`netrex_<v>_all.deb`, `netrex-<v>-1.noarch.rpm`,
-> `netrex-<v>-1-any.pkg.tar.zst`, `netrex-<v>.tar.gz`) and still install into
+> **Packages (0.6.0).** The packages and release assets are named `matrix`
+> (`matrix_<v>_all.deb`, `matrix-<v>-1.noarch.rpm`,
+> `matrix-<v>-1-any.pkg.tar.zst`, `matrix-<v>.tar.gz`) and still install into
 > `/opt/quota-manager`. Updaters pick an asset by its SUFFIX (`.deb`, `.rpm`,
 > `.pkg.tar.zst`, `.tar.gz`) and have done so since 0.2, so the rename needs no
 > old-name copy in the release. Upgrade from `quota-manager`: deb `Breaks`+`Replaces:
 > quota-manager (<< 0.6.0)` (never `Conflicts`, which would make the transitional
 > package unsatisfiable); rpm `Obsoletes` + a `%posttrans` that restarts the service
 > (the old `%preun` stops/disables it after the new `%post`); Arch keeps the pacman name
-> `quota-manager` (only the file is `netrex-*`): `pacman -U --noconfirm` answers NO to a
+> `quota-manager` (only the file is `matrix-*`): `pacman -U --noconfirm` answers NO to a
 > conflict prompt, so a renamed conflicting package could not replace it (proven in CI). The apt repo also publishes a files-free transitional `quota-manager`
 > (`packaging/DEBIAN/transitional.control.template`, built in `apt-repo.yml`, never a
 > release asset: old updaters take the first `.deb`). `packaging/ci/smoke.sh` installs the
 > real 0.5.11 package and upgrades it in Debian, Ubuntu, Fedora and Arch containers.
-> The systemd unit is `netrex.service` with `Alias=quota-gateway.service`: the setup
-> script replaces an old real `quota-gateway.service` file and enables `netrex` on every
+> The systemd unit is `matrix.service` with `Alias=quota-gateway.service`: the setup
+> script replaces an old real `quota-gateway.service` file and enables `matrix` on every
 > install/update, which creates the alias link, so old package scripts (that stop/start
 > `quota-gateway`) keep working. App code picks the unit name with
-> `quota/service_name.py` (`netrex`, or `quota-gateway` on a box that has not run setup yet).
+> `quota/service_name.py` (`matrix`, or `quota-gateway` on a box that has not run setup yet).
 > `apt-get upgrade` keeps the new dependency back; the documented command is
-> `apt-get install netrex`.
+> `apt-get install matrix`.
 
 How the app actually works: the topology, the packet path, the maintenance
 loop, the quota model, and every subsystem — plus configuration, the REST API,
@@ -149,7 +146,7 @@ automatically by the `.deb`'s `postinst`):
 - **nftables NAT** — `inet quota_nat`, a masquerade rule covering the client
   subnet. **The app's table (`inet quota_gateway`) is created by `run.py`
   itself at startup** — the setup script never touches it.
-- **systemd** — a `netrex` unit (alias `quota-gateway`) (`Restart=always`, auto-start).
+- **systemd** — a `matrix` unit (alias `quota-gateway`) (`Restart=always`, auto-start).
 
 The script is idempotent and refuses to run while the app is live.
 
@@ -181,7 +178,7 @@ must then be visible on the selected device in `ss -lunp`, or in the current
 dnsmasq invocation's exclusive-bind log with the expected socket ports. Failed
 validation or verification restores the prior managed fragments and restarts
 the prior service configuration. Backups and quarantined legacy files live in
-`/var/backups/netrex/`, outside dnsmasq's include directory.
+`/var/backups/matrix/`, outside dnsmasq's include directory.
 
 The same selection is passed to `TcShaper.rebind`, which rebuilds the gateway's
 owned qdiscs on the new LAN device while retaining `ifb0` for ingress. IPv6
@@ -423,7 +420,7 @@ latest/changelog, a failure stores the error, and both survive restarts so the
 box never re-notifies. A newer version flips the dashboard's update banner.
 Auto-install (when enabled) downloads the `.deb` and runs `apt-get install`
 under a **transient systemd unit** (`systemd-run --unit=quota-update-install`)
-because the package's `prerm` stops the `netrex` service — a plain child
+because the package's `prerm` stops the `matrix` service — a plain child
 `apt-get` would die with the cgroup. The whole call is behind a try/except so a
 network failure never stalls a tick. See [Software updates](#software-updates)
 below.
@@ -452,7 +449,7 @@ the LAN NIC and turns off ICMP redirects. The dashboard still runs on the box's 
 install, three probes: Matrix discovery, a raw DHCPDISCOVER (ignoring our own MAC), and an
 ARP probe of the gateway IP. Any hit = standby.
 
-**Discovery** (`discovery.py`): signed JSON (`netrex-disco/1`) on UDP 47820, IPv4 directed
+**Discovery** (`discovery.py`): signed JSON (`matrix-disco/1`) on UDP 47820, IPv4 directed
 broadcast + IPv6 link-local multicast `ff02::4e58`, LAN interfaces only (never ppp/tun/wg/
 tailscale/quota-vpn). 3 hellos at start, then a `here` every 60 s; answers rate-limited.
 `installed_at` is shown, never used to decide who serves (role + epoch decide).
@@ -2167,14 +2164,8 @@ same release pipeline that publishes the `.deb` (see the release section):
   snapshot carries an `update` key so the banner appears without a reload; the
   dashboard banners once per version (`localStorage quota_update_banner`).
 
-**Release repository.** An empty `updates.repo` means `MohamedKhaled8/Matrix` alone.
-`repo_candidates()` expands an upstream name into `[UserJoo9/Netrex, UserJoo9/QuotaManager]`; `Updater._fetch_release`
-asks them in that order and the FIRST that answers wins (`self.repo` then feeds
-the CHANGELOG and asset URLs). Versions of two candidates are deliberately never
-compared (a stale/unrelated repo under the other name must not out-vote the
-first), and a custom `updates.repo` (a fork) is used alone, never expanded.
-`urllib` follows GitHub's rename redirect on its own, but the fallback means a
-box never depends on it staying alive.
+**Release repository.** An empty `updates.repo` means `MohamedKhaled8/Matrix`; any other
+value is used as it is. Exactly one repository is ever asked.
 
 **apt source follow-up** (`quota/apt_source.py`). The signed apt repo is the
 `gh-pages` branch served by GitHub Pages at `https://<owner>.github.io/<repo>/`,
@@ -2204,7 +2195,7 @@ script, no Python, so it works when the new app cannot start):
    of the guard itself is kept in `rollback/guard.sh`, outside the app folder. The first
    caller of a transaction wins (reuse < 120 min); a deadman `systemd-run` timer arms the watch.
 2. **Watch** (`kick` from `post_install.sh`'s EXIT trap, or the deadman timer, or the boot unit
-   `netrex-update-guard.service` — `ConditionPathExists=…/pending/armed`): waits for the package
+   `matrix-update-guard.service` — `ConditionPathExists=…/pending/armed`): waits for the package
    manager, then requires twice in a row: service active, dashboard port answers, dnsmasq active,
    gateway IP on the LAN card, and (only if `had_internet=yes`) internet (ping 3 resolvers, then TCP 443)
    within 300 s. Same version + healthy = silent clean-up.
@@ -2223,7 +2214,7 @@ script, no Python, so it works when the new app cannot start):
 Not undone by a rollback: the dpkg/rpm database still lists the new version (the app's own
 `__version__` is the truth the updater uses); Python packages upgraded in `.venv` stay. The first update
 that installs the guard only gets the code snapshot from `preinst`. Manual: `sudo bash
-/var/lib/quota-gateway/rollback/guard.sh status|rollback`. The user-facing emergency command is `netrex-rescue` (`scripts/netrex-rescue.sh`): `lan` runs `quota/rescue.py` (topology.sh in LAN mode with the values from config.yaml, then writes config.yaml + the `topology`/`topology_source` settings only if it worked; on failure it still disables the PPPoE dial), `restore` calls `update_guard.sh rollback`, `full` does both. Tests: `tests/test_rescue.py`. Tests: `tests/test_update_guard.py` (real shell,
+/var/lib/quota-gateway/rollback/guard.sh status|rollback`. The user-facing emergency command is `matrix-rescue` (`scripts/matrix-rescue.sh`): `lan` runs `quota/rescue.py` (topology.sh in LAN mode with the values from config.yaml, then writes config.yaml + the `topology`/`topology_source` settings only if it worked; on failure it still disables the PPPoE dial), `restore` calls `update_guard.sh rollback`, `full` does both. Tests: `tests/test_rescue.py`. Tests: `tests/test_update_guard.py` (real shell,
 stub binaries), `tests/test_update_safety.py` (updater, packaging hooks, setup helpers).
 
 Tests: `tests/test_updater.py` (version math, CHANGELOG parse, check gate,
@@ -2723,7 +2714,7 @@ sets a session cookie. The dashboard client uses the same endpoints.
 | POST | `/api/wan/renew` | renew the WAN public IP NOW (the WAN-tab Restart button): restarts the `quota-wan-ppp` PPPoE dial via the gateway's wired `wan_renew` callback → the ISP hands the new session a fresh public IP. Returns `{restarted, state: active\|inactive\|unknown, detail}`. **409** while ppp0 is down ("nothing to renew into") or WAN mode isn't active; **503** when no callback is wired (degraded boot); 500 on a raising callback. Internet drops for a few seconds while ppp0 re-dials |
 | POST | `/api/wan/renew-config` | set the auto-renew schedule: `{"enabled", "minutes"}` — `minutes` is **clamped to a 5-minute floor** (no upper bound, every renewal drops internet briefly), stored under `wan_ip_renew_enabled`/`wan_ip_renew_minutes`/`wan_ip_renew_last`; returns `{enabled, minutes, last}` |
 | POST | `/api/system/off` | turn the whole gateway off (System → Power): `{"poweroff": bool}` → `quota/power.py` schedules `scripts/gateway_off.sh` via `systemd-run --on-active=3` (so it outlives this service), which stops + disables `quota-wan-ppp`, `dnsmasq`, `quota-gateway`, deletes the `quota_gateway`/`quota_firewall`/`quota_nat` tables and the tc qdiscs, and optionally powers the machine off. Back on: `sudo systemctl enable --now dnsmasq quota-gateway`. 500 when `systemd-run`/the script is missing |
-| POST | `/api/system/restart` | `{"machine": bool}` → `quota/power.py::schedule_restart`: `systemd-run --on-active=3 systemctl restart netrex` (or `systemctl reboot`) |
+| POST | `/api/system/restart` | `{"machine": bool}` → `quota/power.py::schedule_restart`: `systemd-run --on-active=3 systemctl restart matrix` (or `systemctl reboot`) |
 | POST | `/api/system/factory-reset` | `{"keep_users": bool, "confirm": "RESET"}` (422 without the exact word) → `systemd-run` runs `quota/factory_reset.py` (stdlib only, run as a script): stop service → backup to `<db dir>/backups/quota-<time>.db` → delete rows from every table (keep `users`, `devices`, `static_leases`, bundle + usage tables with `keep_users`) and every setting except the network ones (`topology*`, `pppoe_*`, `wan_if`; plus login/TLS keys with `keep_users`) → remove `/etc/quota-gateway/smb-credentials` → start service |
 | GET | `/api/schedules` | `{schedules: [{id, name, enabled, users, devices, windows, skip_dates, paused_until, device_count, state: {active, until_ts, paused, skipped_today, next_start_ts, next_end_ts}}], sites, now_ts, utc_offset_min}` |
 | POST / PUT / DELETE | `/api/schedules`, `/api/schedules/{id}` | `{name, enabled, users, devices, windows: [{days, start, end}], skip_dates}` validated by `quota/schedules.py` (422 bad input, 404 unknown id); returns the list above and programs the kernel at once |
@@ -2785,19 +2776,19 @@ QuotaManager/
 │   └── release.yml           # builds the .deb on a version tag -> GitHub Releases
 ├── packaging/DEBIAN/
 │   ├── control.template      # Debian control file (Version rendered from quota/version.py)
-│   ├── transitional.control.template  # files-free quota-manager -> netrex (built by apt-repo.yml)
+│   ├── transitional.control.template  # files-free quota-manager -> matrix (built by apt-repo.yml)
 │   ├── preinst               # upgrade: save the working app (update guard snapshot) BEFORE unpack
 │   ├── postinst              # thin wrapper -> scripts/post_install.sh deb
 │   └── prerm                 # stop + disable the gateway service on REMOVE only (upgrade keeps it running)
 ├── packaging/generic/install.sh   # tarball installer for any systemd distro (--no-deps, --uninstall)
-├── packaging/rpm/netrex.spec.template          # Fedora/RHEL (noarch; %preun acts only on erase)
-├── packaging/arch/{PKGBUILD,netrex.install}   # Arch (CI builds the .pkg.tar.zst with tar --zstd)
+├── packaging/rpm/matrix.spec.template          # Fedora/RHEL (noarch; %preun acts only on erase)
+├── packaging/arch/{PKGBUILD,matrix.install}   # Arch (CI builds the .pkg.tar.zst with tar --zstd)
 ├── packaging/build_packages.sh   # builds deb+tarball+rpm+arch into dist/ (release.yml AND packaging-smoke.yml use it)
 ├── packaging/ci/smoke.sh     # installs/upgrades/removes a package inside a distro container
 ├── scripts/install_openwrt.sh # OpenWrt installer (apk on 25.12+, opkg before; experimental)
 ├── scripts/post_install.sh   # shared post-install for deb/rpm/arch/tarball; writes .install-kind; arms + kicks the update guard
 ├── scripts/update_guard.sh   # update safety: snapshot, health check, automatic rollback (see "Update safety")
-├── scripts/netrex-rescue.sh  # `netrex-rescue status|lan|restore|full`: one emergency command (linked to /usr/local/sbin by post_install.sh); `quota/rescue.py` does the LAN switch with the app down
+├── scripts/matrix-rescue.sh  # `matrix-rescue status|lan|restore|full`: one emergency command (linked to /usr/local/sbin by post_install.sh); `quota/rescue.py` does the LAN switch with the app down
 ├── scripts/distro.sh         # package-manager detection + per-distro package names
 ├── config.yaml               # Linux gateway settings (dnsmasq + nftables)
 ├── run.py                    # gateway wiring: fast core boot (startup_core) + concurrent subsystems + uvicorn
@@ -2811,7 +2802,7 @@ QuotaManager/
 │   ├── test_pppoe.sh         # throwaway PPPoE dial — test creds, no config change
 │   ├── update_oui.py         # regenerate quota/oui.txt from the IEEE registry
 │   ├── replay_nft_startup.sh # replay the engine's startup nft command sequence (debug)
-│   └── netrex.openwrt # OpenWrt procd service script for low-power router daemon
+│   └── matrix.openwrt # OpenWrt procd service script for low-power router daemon
 ├── core/
 │   ├── config.py             # config.yaml -> typed Config dataclasses
 │   ├── logging_setup.py      # non-blocking QueueHandler -> writer thread -> rotating file
@@ -3065,7 +3056,7 @@ git push origin v0.2.1
 ```
 
 The `release` workflow (`.github/workflows/release.yml`) builds
-`netrex_0.2.1_all.deb` (plus the rpm, Arch and tarball) and uploads it to a GitHub Release named
+`matrix_0.2.1_all.deb` (plus the rpm, Arch and tarball) and uploads it to a GitHub Release named
 `v0.2.1`. GitHub Releases are immutable, so each version needs a **new** tag.
 The release description is auto-composed from the `CHANGELOG.md` section for
 the released version (plus the install note), so keep the CHANGELOG current —
@@ -3088,7 +3079,7 @@ path. Existing unsigned GitHub releases are not accepted by the patched updater.
 Tagging also **auto-publishes the `.deb` to a signed apt repository**
 (`.github/workflows/apt-repo.yml`, a `workflow_run` on the `release` workflow)
 hosted on GitHub Pages. Once a box has the repo configured, `apt-get update &&
-apt-get install netrex` installs/upgrades to the newest published
+apt-get install matrix` installs/upgrades to the newest published
 version; old versions stay installable.
 
 > Version tags are what trigger the release — pushing a commit to `main` alone
@@ -3381,7 +3372,7 @@ default logind policy suspends a laptop on lid close. In Dec 2026 a real gateway
 about five days (no DHCP/DNS log, no usage rows, `logrotate.timer` catching up on wake).
 `ensure_no_sleep()` runs from `_startup_self_heal` (so on every start/update, with no manual
 step): it masks `sleep/suspend/hibernate/hybrid-sleep.target` and writes
-`/etc/systemd/logind.conf.d/netrex-nosleep.conf` (lid/suspend keys/IdleAction = ignore), then
+`/etc/systemd/logind.conf.d/matrix-nosleep.conf` (lid/suspend keys/IdleAction = ignore), then
 HUPs `systemd-logind` (never `restart`, which can end login sessions). It is idempotent (a
 second run changes nothing), never raises, and skips hosts without systemd. The setup script
 writes the identical drop-in (`tests/test_power_policy.py` keeps them in sync). Opt out with
