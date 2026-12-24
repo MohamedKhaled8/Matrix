@@ -2355,7 +2355,7 @@ def test_milestone_page_is_public(tmp_path):
     r = _client_from(app, "192.168.2.55").get("/milestone")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
-    assert b"Netrex" in r.content
+    assert b"Matrix" in r.content
     assert "assets/pub.css" in r.text
     _get_loop().run_until_complete(database.close())
 
@@ -3890,3 +3890,36 @@ def test_dashboard_vpn_route_tags(client):
     assert all(d["vpn_route"] == "" for d in devs if d["gateway"])
     c.post("/api/network", json={"vpn_share": False})
     assert set(routes()[0].values()) == {""}
+
+
+def test_saver_settings_and_per_device_video_speed(client):
+    c, database, _ = client
+    assert c.get("/api/saver").status_code == 401
+    assert c.put("/api/saver", json={"enabled": False}).status_code == 401
+    _login(c)
+    got = c.get("/api/saver").json()
+    assert got["enabled"] and got["ping"] and got["video"] and got["mbps"] == 1.5
+    assert "googlevideo.com" in got["builtin_sites"]
+    got = c.put("/api/saver", json={"mbps": 3, "sites": ["v.example.com"]}).json()
+    assert got["enabled"] is True and got["mbps"] == 3
+    assert got["sites"] == ["v.example.com"]
+    got = c.put("/api/saver", json={"enabled": False}).json()
+    assert (got["enabled"], got["ping"], got["video"], got["mbps"]) == (
+        False, True, True, 3)
+    for bad in ({"mbps": 0}, {"mbps": -1}, {"sites": ["no way"]}):
+        assert c.put("/api/saver", json=bad).status_code == 422
+
+    did = c.post("/api/devices", json={"mac": "aa:bb:cc:00:11:22", "name": "phone"}).json()["id"]
+
+    def shown():
+        return next(d["video_mbps"] for u in c.get("/api/users").json()
+                    for d in u["devices"] if d["id"] == did)
+    assert shown() is None
+    for sent, stored in ((0.8, 0.8), (0, 0.0), (-1, None)):
+        assert c.patch(f"/api/devices/{did}", json={"video_mbps": sent}).status_code == 200
+        assert shown() == stored
+    c.patch(f"/api/devices/{did}", json={"video_mbps": 3})
+    c.patch(f"/api/devices/{did}", json={"name": "renamed"})   # untouched when absent
+    assert shown() == 3
+    for bad in (-0.5, 0.05, 5000):
+        assert c.patch(f"/api/devices/{did}", json={"video_mbps": bad}).status_code == 422

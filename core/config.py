@@ -461,7 +461,7 @@ class UpdateConfig:
 
     enabled: bool = True
     #: GitHub owner/repo holding the releases + the CHANGELOG.md.
-    repo: str = "UserJoo9/Netrex"
+    repo: str = "MohamedKhaled8/Matrix"
     #: Release-check cadence (hours).
     interval_hours: int = 24
 

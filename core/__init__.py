@@ -1,1 +1,1 @@
-"""Shared/core utilities for Netrex (config, logging, time math)."""
+"""Shared/core utilities for Matrix (config, logging, time math)."""

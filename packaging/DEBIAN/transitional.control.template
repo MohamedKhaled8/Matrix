@@ -10,8 +10,8 @@ Priority: optional
 Architecture: all
 Depends: netrex (>= __VERSION__)
 Maintainer: Youssef Alkhodary <youssef.alkhodary@users.noreply.github.com>
-Homepage: https://github.com/UserJoo9/Netrex
-Description: transitional package - Quota Manager is now Netrex
+Homepage: https://github.com/MohamedKhaled8/Matrix
+Description: transitional package - Quota Manager is now Matrix
  This empty package only exists so that existing installs of quota-manager
  upgrade to the renamed netrex package. It can be removed once netrex is
  installed.

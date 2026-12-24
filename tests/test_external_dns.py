@@ -18,7 +18,7 @@ from quota.service import QuotaService
 
 GW = "192.168.2.1"
 GATEWAY_CONF = (
-    "# Netrex gateway\n"
+    "# Matrix gateway\n"
     "interface=eth0\n"
     "bind-interfaces\n"
     "dhcp-range=192.168.2.100,192.168.2.200,255.255.255.0,24h\n"

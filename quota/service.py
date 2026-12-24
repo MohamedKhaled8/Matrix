@@ -1574,6 +1574,87 @@ class QuotaService:
                 "vpn_up_mbps": await self._num_setting(
                     self.SHAPING_VPN_UP_KEY)}
 
+    # -- Saving tab: video saver (quota/video_saver.py) + ping protection --------
+
+    #: Master switch of the tab. Off = nothing the tab adds is active, and the
+    #: gateway programs exactly what it would without the tab. The choices
+    #: below are kept for when it is switched on again.
+    SAVER_KEY = "saver_enabled"
+    #: Speed guarantees scaled to fit the line (``TcShaper.ping_guard``).
+    PING_GUARD_KEY = "ping_guard_enabled"
+    #: Video at 1.5 Mbps (about 480p) by default. Each device may have its own
+    #: speed (``devices.video_mbps``); ``sites`` are the admin's extra servers.
+    VIDEO_ENABLED_KEY = "video_saver_enabled"
+    VIDEO_MBPS_KEY = "video_saver_mbps"
+    VIDEO_SITES_KEY = "video_saver_sites"
+    MAX_VIDEO_SITES = 100
+
+    async def get_saver(self) -> dict[str, Any]:
+        from quota.video_saver import DEFAULT_MBPS, MAX_MBPS, MIN_MBPS
+        try:
+            mbps = float(await self.db.get_setting(
+                self.VIDEO_MBPS_KEY, str(DEFAULT_MBPS)) or DEFAULT_MBPS)
+        except ValueError:
+            mbps = DEFAULT_MBPS
+        if not MIN_MBPS <= mbps <= MAX_MBPS:  # also catches NaN
+            mbps = DEFAULT_MBPS
+        try:
+            sites = json.loads(await self.db.get_setting(
+                self.VIDEO_SITES_KEY, "") or "[]")
+        except ValueError:
+            sites = []
+
+        async def on(key: str) -> bool:
+            return (await self.db.get_setting(key, "1")) == "1"
+        return {
+            "enabled": await on(self.SAVER_KEY),
+            "ping": await on(self.PING_GUARD_KEY),
+            "video": await on(self.VIDEO_ENABLED_KEY),
+            "mbps": mbps,
+            "sites": [s for s in sites if isinstance(s, str)]
+            if isinstance(sites, list) else []}
+
+    async def set_saver(self, enabled: bool | None = None,
+                        ping: bool | None = None,
+                        video: bool | None = None,
+                        mbps: float | None = None,
+                        sites: list[str] | None = None) -> dict[str, Any]:
+        """Save the Saving tab's settings (None = leave unchanged).
+        Everything is checked before anything is saved."""
+        from quota.dns_rules import normalize_pattern
+        from quota.video_saver import MAX_MBPS, MIN_MBPS
+        if mbps is not None and not MIN_MBPS <= float(mbps) <= MAX_MBPS:
+            raise ValueError(f"video speed must be {MIN_MBPS:g}..{MAX_MBPS:g} Mbps")
+        clean: list[str] = []
+        for s in sites or []:
+            if not str(s).strip():
+                continue
+            try:
+                d = normalize_pattern(str(s))
+            except ValueError:
+                raise ValueError(f"not a valid site: {s!r}") from None
+            if d not in clean:
+                clean.append(d)
+        if len(clean) > self.MAX_VIDEO_SITES:
+            raise ValueError(f"at most {self.MAX_VIDEO_SITES} sites")
+        changes = []
+        for key, value, label in (
+                (self.SAVER_KEY, enabled, "all"),
+                (self.PING_GUARD_KEY, ping, "ping protection"),
+                (self.VIDEO_ENABLED_KEY, video, "video")):
+            if value is not None:
+                await self.db.set_setting(key, "1" if value else "0")
+                changes.append(f"{label} {'on' if value else 'off'}")
+        if mbps is not None:
+            await self.db.set_setting(self.VIDEO_MBPS_KEY, f"{float(mbps):g}")
+            changes.append(f"video {float(mbps):g} Mbps")
+        if sites is not None:
+            await self.db.set_setting(self.VIDEO_SITES_KEY, json.dumps(clean))
+            changes.append(f"{len(clean)} extra video site(s)")
+        if changes:
+            await self.db.add_event("Saving: " + ", ".join(changes), "info")
+        return await self.get_saver()
+
     # -- VPN share (policy-routing the client subnet into the box's tunnel) ------
 
     #: Settings keys for the "VPN share" switch (Network tab). The dashboard

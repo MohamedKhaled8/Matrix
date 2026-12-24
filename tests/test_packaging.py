@@ -653,7 +653,7 @@ def test_gateway_unit_is_netrex_service_with_the_old_name_as_alias():
     unit = text.split("cat > /etc/systemd/system/netrex.service <<EOF", 1)[1].split("\nEOF\n", 1)[0]
     assert "Alias=quota-gateway.service" in unit.split("[Install]", 1)[1]
     assert "systemctl enable netrex" in text, "the alias link is created by enabling the unit"
-    assert "Description=Netrex gateway" in unit
+    assert "Description=Matrix gateway" in unit
     # migration: the old real unit file is dropped BEFORE the new unit is enabled
     assert text.index("rm -f /etc/systemd/system/quota-gateway.service") < \
         text.index("systemctl enable netrex")
@@ -669,5 +669,19 @@ def test_netrex_gpg_is_the_same_public_key_as_the_old_file_name():
     assert new.read_bytes() == PUBLIC_KEY.read_bytes(), "same key, same bytes"
     apt = _read(APT_WORKFLOW)
     assert "netrex.gpg" in apt and "quota-manager.gpg" in apt
+
+
+def test_readmes_install_this_project_from_its_own_repository():
+    """The install steps must never fetch another project's packages: they
+    would not contain this project's features."""
     for readme in ("README.md", "README_AR.md"):
-        assert "Netrex/netrex.gpg" in _read(REPO / readme)
+        text = _read(REPO / readme)
+        assert "git clone https://github.com/MohamedKhaled8/Matrix.git" in text
+        assert "sudo bash packaging/generic/install.sh" in text
+        assert "UserJoo9.github.io" not in text
+        assert "apt-get install netrex" not in text
+
+
+def test_generic_installer_also_runs_from_a_git_checkout():
+    text = _read(PACKAGING / "generic" / "install.sh")
+    assert '[ -f "$HERE/run.py" ] || HERE="$(cd "$HERE/../.." && pwd)"' in text

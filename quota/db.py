@@ -125,6 +125,9 @@ class Device:
     #: Daily-quota fixed share (GB) used when the owner's ``daily_split`` is
     #: 'fixed' (0 = this device has no individual daily cap).
     daily_share_gb: float = 0.0
+    #: Video-saver speed of this device in Mbps (quota/video_saver.py). None =
+    #: follow the common setting, 0 = video at full speed.
+    video_mbps: Optional[float] = None
 
 
 @dataclass
@@ -751,7 +754,9 @@ class Database:
                 ("users", "daily_split", "TEXT NOT NULL DEFAULT 'open'"),
                 ("users", "daily_heavy", "TEXT NOT NULL DEFAULT '{}'"),
                 ("users", "daily_self_edit", "INTEGER NOT NULL DEFAULT 0"),
-                ("devices", "daily_share_gb", "REAL NOT NULL DEFAULT 0")):
+                ("devices", "daily_share_gb", "REAL NOT NULL DEFAULT 0"),
+                # video saver: NULL = follow the common setting
+                ("devices", "video_mbps", "REAL")):
             try:
                 await self._conn.execute(
                     f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
@@ -1088,7 +1093,7 @@ class Database:
                    "user_id", "bypass", "vpn_bypass",
                    "limit_down_mbps", "limit_up_mbps",
                    "dns_server", "access_interface",
-                   "access_override", "daily_share_gb"}
+                   "access_override", "daily_share_gb", "video_mbps"}
         sets, args = [], []
         for key, value in fields.items():
             if key in allowed:
@@ -2595,6 +2600,8 @@ def _row_to_device(row: Any) -> Device:
         access_interface=row["access_interface"] or "",
         access_override=row["access_override"] or "",
         daily_share_gb=float(_col(row, "daily_share_gb") or 0.0),
+        video_mbps=(None if _col(row, "video_mbps") is None
+                    else float(_col(row, "video_mbps"))),
     )
 
 

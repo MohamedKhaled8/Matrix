@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex — turn the whole gateway off (System > Power in the dashboard)
+#  Matrix — turn the whole gateway off (System > Power in the dashboard)
 # ---------------------------------------------------------------------------
 #  Stops AND disables everything the gateway runs, so it stays off after a
 #  reboot, and removes the kernel rules the app leaves in place on a normal
@@ -24,7 +24,7 @@ for unit in quota-wan-ppp dnsmasq netrex quota-gateway; do
     systemctl disable --now "$unit" >/dev/null 2>&1 && log "stopped + disabled $unit"
 done
 
-for table in quota_gateway quota_firewall quota_nat quota_schedule; do
+for table in quota_gateway quota_firewall quota_nat quota_schedule quota_video; do
     nft delete table inet "$table" 2>/dev/null && log "removed nftables table $table"
 done
 

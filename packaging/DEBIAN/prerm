@@ -1,5 +1,5 @@
 #!/bin/bash
-# Netrex prerm — runs as root before the package is removed/upgraded.
+# Matrix prerm — runs as root before the package is removed/upgraded.
 #
 # REMOVE: stop + disable the gateway service so removing the package doesn't leave
 # a half-broken systemd unit pointing at files that are about to disappear.

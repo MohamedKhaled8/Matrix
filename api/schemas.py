@@ -45,6 +45,16 @@ class DeviceUpdate(BaseModel):
     #: Daily-quota fixed share (GB) of this device (used when its owner's
     #: split is 'fixed'; 0 = no individual daily cap).
     daily_share_gb: Optional[float] = Field(None, ge=0, le=100000)
+    #: Video-saver speed (Mbps): 0 = video at full speed, -1 = follow the
+    #: common setting again.
+    video_mbps: Optional[float] = Field(None, ge=-1, le=1000, allow_inf_nan=False)
+
+    @field_validator("video_mbps")
+    @classmethod
+    def _video_mbps(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None and v not in (0, -1) and v < 0.1:
+            raise ValueError("video_mbps must be 0, -1 or at least 0.1")
+        return v
 
 
 class UserCreate(BaseModel):
@@ -958,6 +968,18 @@ class ScheduleSites(BaseModel):
     """Sites that keep working while a schedule has the internet off."""
 
     sites: list[str] = Field(default_factory=list, max_length=200)
+
+
+class SaverUpdate(BaseModel):
+    """Saving tab; None = leave unchanged."""
+
+    #: master switch: off = everything the tab adds is off
+    enabled: Optional[bool] = None
+    ping: Optional[bool] = None
+    video: Optional[bool] = None
+    mbps: Optional[float] = Field(None, ge=0.1, le=1000, allow_inf_nan=False)
+    #: extra video servers, on top of the built-in list
+    sites: Optional[list[str]] = Field(None, max_length=200)
 
 
 class UpnpConfigUpdate(BaseModel):

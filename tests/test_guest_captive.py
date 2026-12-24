@@ -56,7 +56,7 @@ def test_guest_pending_page_serves_html(captive_env):
         assert "text/html" in r.headers["content-type"]
         assert "بانتظار موافقة المسؤول" in r.text
         assert "Awaiting Administrator Approval" in r.text
-        assert "Netrex" in r.text
+        assert "Matrix" in r.text
 
 
 def test_guest_portal_hidden_states_and_reduced_motion(captive_env):

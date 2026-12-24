@@ -401,7 +401,7 @@ class VpnManager:
 
         def _fetch_sync() -> dict[str, Any] | None:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            req = urllib.request.Request(url, headers={"User-Agent": "Netrex/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "Matrix/1.0"})
             with opener.open(req, timeout=2.0) as resp:
                 if resp.status == 200:
                     return json.loads(resp.read().decode("utf-8"))
@@ -465,7 +465,7 @@ class VpnManager:
             sock = ctx.wrap_socket(raw, server_hostname=host)
             try:
                 req = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
-                       "User-Agent: Netrex/1.0\r\nConnection: close\r\n\r\n")
+                       "User-Agent: Matrix/1.0\r\nConnection: close\r\n\r\n")
                 sock.sendall(req.encode("ascii"))
                 # L-80-2: keep reading until the header block is complete.
                 # A single recv(4096) can return a status line split across
@@ -578,7 +578,7 @@ class VpnManager:
         def _fetch_sync() -> tuple[bool, str]:
             opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-            req = urllib.request.Request(target, headers={"User-Agent": "Netrex/1.0"})
+            req = urllib.request.Request(target, headers={"User-Agent": "Matrix/1.0"})
             try:
                 with opener.open(req, timeout=timeout) as resp:
                     if resp.status == 204:

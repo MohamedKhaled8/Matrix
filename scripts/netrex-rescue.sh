@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex rescue - the one command to run on the box when internet is lost
+#  Matrix rescue - the one command to run on the box when internet is lost
 # ---------------------------------------------------------------------------
 #    sudo netrex-rescue            show what state the box is in (safe, read-only)
 #    sudo netrex-rescue lan        go back to LAN mode: hang up PPPoE, use the router

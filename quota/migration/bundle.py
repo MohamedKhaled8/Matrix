@@ -230,7 +230,7 @@ def merge_config(imported_text: str, local_text: str) -> str:
         v = _get(local, path)
         if v is not None:
             _set(imported, path, v)
-    head = ("# Netrex config - imported from the previous server by a take-over on "
+    head = ("# Matrix config - imported from the previous server by a take-over on "
             f"{_dt.datetime.now(_dt.timezone.utc):%Y-%m-%d %H:%M} UTC.\n"
             "# Paths and NIC names were kept from this box.\n")
     return head + yaml.safe_dump(imported, sort_keys=False)

@@ -35,12 +35,12 @@ log = logging.getLogger("quota.updater")
 #: GitHub repo holding the releases (owner/repo). Releases carry one asset per
 #: package type (see ASSET_KINDS); the repo's ``CHANGELOG.md`` supplies the
 #: per-version notes (both are the release pipeline's outputs).
-DEFAULT_REPO = "UserJoo9/Netrex"
+DEFAULT_REPO = "MohamedKhaled8/Matrix"
 
-#: The project is being renamed (Netrex). The GitHub repository will move to
-#: ``NEW_REPO`` and GitHub redirects the old name, but a box must not depend on
-#: a redirect staying alive: it asks the new name first and falls back to the
-#: legacy one, so the same build works before, during and after the rename.
+#: The project Matrix is built on (Netrex, formerly Quota Manager). Used only
+#: when a box is explicitly configured with one of these names: it asks the
+#: newer name first and falls back to the legacy one. Matrix itself never pulls
+#: releases from here - they would overwrite its own features.
 NEW_REPO = "UserJoo9/Netrex"
 LEGACY_REPO = "UserJoo9/QuotaManager"
 
@@ -48,15 +48,17 @@ LEGACY_REPO = "UserJoo9/QuotaManager"
 def repo_candidates(configured: str) -> list[str]:
     """Release repositories to try, in order (the first that answers wins).
 
-    A default/legacy/new name expands to ``[NEW_REPO, LEGACY_REPO]``. A custom
-    value (a fork, a mirror) is used ALONE: a fork must never silently start
+    Empty means ``DEFAULT_REPO``. An upstream name expands to
+    ``[NEW_REPO, LEGACY_REPO]``. Any other value is used ALONE: a fork must never silently start
     pulling the upstream project's releases. The first answer wins - the
     versions of two candidates are deliberately never compared, so a stale or
     unrelated repository under the other name can never out-vote the first.
     """
     known = {NEW_REPO.lower(), LEGACY_REPO.lower()}
     name = (configured or "").strip()
-    if not name or name.lower() in known:
+    if not name:
+        return [DEFAULT_REPO]
+    if name.lower() in known:
         return [NEW_REPO, LEGACY_REPO]
     return [name]
 
@@ -94,7 +96,7 @@ GUARD_RESULT = Path("/var/lib/quota-gateway/update-result.json")
 #: English wording for the guard's reason codes (the dashboard translates the
 #: same codes itself; this text goes into the event log).
 GUARD_REASONS = {
-    "service-not-running": "the Netrex service did not start",
+    "service-not-running": "the Matrix service did not start",
     "dashboard-not-answering": "the dashboard did not answer",
     "dnsmasq-down": "DHCP/DNS (dnsmasq) did not start",
     "lan-down": "the LAN address was missing",
@@ -256,7 +258,7 @@ def _fetch_json(url: str, timeout: float = 30.0) -> dict[str, Any]:
     """Fetch + parse a JSON document (the GitHub API). Raises on failure."""
     _assert_safe_github_url(url)
     req = urllib.request.Request(
-        url, headers={"User-Agent": "Netrex",
+        url, headers={"User-Agent": "Matrix",
                       "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return json.load(resp)
@@ -265,7 +267,7 @@ def _fetch_json(url: str, timeout: float = 30.0) -> dict[str, Any]:
 def _fetch_text(url: str, timeout: float = 30.0) -> str:
     """Fetch a UTF-8 text document (raw CHANGELOG.md). Raises on failure."""
     _assert_safe_github_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Netrex"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Matrix"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read().decode("utf-8", errors="replace")
 
@@ -273,7 +275,7 @@ def _fetch_text(url: str, timeout: float = 30.0) -> str:
 def _download(url: str, dest: str, timeout: float = 120.0) -> None:
     """Download a release asset (.deb) to ``dest``. Raises on failure."""
     _assert_safe_github_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Netrex"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Matrix"})
     with urllib.request.urlopen(req, timeout=timeout) as resp, \
             open(dest, "wb") as fh:  # noqa: S310
         while True:

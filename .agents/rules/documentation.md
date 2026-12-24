@@ -1,5 +1,5 @@
 ---
-description: Documentation writing rules and audience targeting for Netrex
+description: Documentation writing rules and audience targeting for Matrix
 ---
 
 # Documentation Guidelines

@@ -51,7 +51,7 @@ Fetch = Callable[[str], str]
 def _fetch(url: str, timeout: float = 8.0) -> str:
     if not url.startswith("https://") or "@" in url.split("/")[2]:
         raise ValueError(f"refusing apt probe URL {url!r}")
-    req = urllib.request.Request(url, headers={"User-Agent": "Netrex"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Matrix"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read(65536).decode("utf-8", errors="replace")
 

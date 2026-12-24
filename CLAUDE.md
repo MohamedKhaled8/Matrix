@@ -1,13 +1,17 @@
-# CLAUDE.md — working guide for Netrex
+# CLAUDE.md — working guide for Matrix
 
 Read this BEFORE changing anything. It tells you what owns what, where a change
 belongs, and which mistakes already cost a real outage. Deep technical detail lives in
 `Structure_README.md`; the old v0.2.1 audit is archived in
 `docs/legacy-system-audit-v0.2.1.md` (historical, partly stale).
 
-## 0. Name: Netrex (formerly Quota Manager)
+## 0. Name: Matrix (built on Netrex, formerly Quota Manager)
 
-The user-facing name is **Netrex** (UI, titles, READMEs, release notes, TOTP issuer,
+Repository: `MohamedKhaled8/Matrix`. Upstream: `UserJoo9/Netrex` (keep its credit in `NOTICE`).
+The lowercase `netrex` names (service, packages, `netrex-rescue`, `/opt/Netrex` on OpenWrt) are
+internal too: don't rename them.
+
+The user-facing name is **Matrix** (UI, titles, READMEs, release notes, TOTP issuer,
 passkey display name). Internal identifiers deliberately KEEP the old name so
 existing installs and the apt repo keep working: `/opt/quota-manager`, the service
 `quota-wan-ppp`, `/etc/quota-gateway`, `/var/lib/quota-gateway`, nft tables `quota_*`,
@@ -133,6 +137,7 @@ nftables.conf, IPv6 host config).
 | `quota/arp_lock.py`, `arp_scan.py`, `latency_probe.py`, `wifi_probe.py` | rogue detection, ARP gateway-lock, WiFi/LAN + LED probe | |
 | `quota/dns_rules.py` | domain rules/presets/per-client DNS → generated dnsmasq conf (`render_tags`, `[ip6]` in dhcp-host) | |
 | `quota/schedules.py`, `quota/schedule_nft.py` | internet schedules: time math (pure) + the never-flushed `inet quota_schedule` table (kernel timeouts, allowed-site sets fed by dnsmasq `nftset=`) | |
+| `quota/video_saver.py` | video saver: the built-in video-server list + the never-flushed `inet quota_video` table that MARKS (never drops) packets coming from them (`video4/6` filled by dnsmasq `nftset=`); the slowing itself is a class pair per device in `shaping.py`. Part of the **Saving tab** (`web/js/pages/saver.js`, `/api/saver`): its master switch off must leave the kernel exactly as without the tab | per-device speeds and the tab's switches (→ `devices.video_mbps`, `service.get_saver`) |
 | `quota/flows.py` | conntrack per-destination byte deltas, IP→name resolution (dnsmasq → reverse DNS → RDAP owner → IP; feeds Live traffic `top_destinations`) | guess app names |
 | `quota/dnslog.py`, `history_analytics.py` | query-log parser; analytics, **Live traffic** (share %, idle, speed) | |
 | `quota/vpn_manager.py` | sing-box supervisor, Clash API, node state | config syntax (→ `vpn_parser`) |

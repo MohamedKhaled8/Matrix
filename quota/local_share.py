@@ -1,4 +1,4 @@
-"""Local Share engine for Netrex.
+"""Local Share engine for Matrix.
 
 Provides fast, private, zero-configuration local file and text/link sharing
 across any device (phones, PCs, tablets, smart TVs) connected to the local home network.

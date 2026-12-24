@@ -59,7 +59,7 @@ Probe = Callable[[str, list[str], float], bool]
 
 SETTING_KEY = "uplink_failover"
 #: The default switch is a metric-5 default route in the main table. Only
-#: routes with this metric ON THE BACKUP CARD (or the card Netrex recorded
+#: routes with this metric ON THE BACKUP CARD (or the card Matrix recorded
 #: installing it on) are ever treated as ours; anything else is left alone.
 FAILOVER_METRIC = 5
 #: Dedicated routing table + rule preference for the backup line. The VPN
@@ -234,7 +234,7 @@ class UplinkMonitor:
         self.error = ""
         self._both_down_logged = False
         self._seen_primary = False
-        # What Netrex itself installed (mode/dev/via): cleanup is limited to this.
+        # What Matrix itself installed (mode/dev/via): cleanup is limited to this.
         self._installed: dict[str, Any] | None = None
 
     # -- kernel state ------------------------------------------------------
@@ -358,7 +358,7 @@ class UplinkMonitor:
         return err
 
     def _teardown(self, routes: list[dict[str, Any]], backup: str) -> str:
-        """Undo a switch made by Netrex. '' when clean, else an error (the
+        """Undo a switch made by Matrix. '' when clean, else an error (the
         caller keeps its state and retries next cycle)."""
         err = self._policy_teardown() or self._metric_teardown(routes, backup)
         if not err:

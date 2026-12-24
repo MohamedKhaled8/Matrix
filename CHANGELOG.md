@@ -1,12 +1,20 @@
 # Changelog
 
-All notable changes to **Netrex** (formerly Quota Manager), newest first — written in plain
+All notable changes to **Matrix** (built on Netrex, formerly Quota Manager), newest first — written in plain
 language: what changed and how it affects you.
 
 _(For developers: versions live in `quota/version.py`; a release tag must
 match it. Release notes are composed from a version's section below.)_
 
 ## [Unreleased]
+
+### Added
+- **A new Saving page: everything that makes the bundle last, in one place.** One switch turns all of its own features off together, and Matrix then runs exactly as it did before them. Your speeds, quotas and ad blocker are never touched by that switch. The page also sets the internet speed and the video quality of each device, and links to quotas, the bundle and the ad blocker.
+- **Video saver (on the Saving page): slows only video, so it uses far less of the bundle.** YouTube, TikTok, Facebook, Instagram, Netflix and other players lower their quality by themselves when video arrives slower, while browsing, downloads and games on the same phone keep their full speed. It is on by default at 1.5 Mbps (about 480p). Change the quality for everyone, choose another quality, a speed of your own or "no saving" for one device, and add video servers that are not in the built-in list. The card shows whether it is really working and how much video has passed. It needs Matrix's built-in DNS; a device with its own private DNS or VPN app is not recognised. On Facebook and Instagram photos may load slower too, because photos and video share the same servers.
+- **Ping protection (on the Saving page): keeps ping low when several devices download together.** If the speed limits of your devices add up to more than the line (five phones at 10 Mbps on a 30 Mbps line), together they could still flood it. With this on, the total stays within the line speed you entered, and a device that is alone still reaches its own limit. It is on by default, needs the line speed in Network, and has its own switch.
+
+### Changed
+- **The program is now called Matrix.** New name and logo in the dashboard and the manuals. Your settings, the `netrex` service and its commands on the box stay the same. Updates now come from the Matrix project, not from Netrex.
 
 ## [0.6.7] — 2026-12-14
 

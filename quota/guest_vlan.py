@@ -155,7 +155,7 @@ def dnsmasq_fragment(cfg: dict[str, Any],
     gw = cfg["gateway_ip"]
     dns = ",".join(dns_servers) if dns_servers else gw
     return (
-        "# Netrex guest VLAN (generated, do not edit by hand).\n"
+        "# Matrix guest VLAN (generated, do not edit by hand).\n"
         f"interface={iface_name(cfg['vlan_id'])}\n"
         f"dhcp-range=set:guestvlan,{cfg['pool_start']},{cfg['pool_end']},"
         f"{net.netmask},2h\n"

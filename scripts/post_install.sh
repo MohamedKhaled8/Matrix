@@ -1,5 +1,5 @@
 #!/bin/bash
-# Netrex post-install — shared by EVERY installer (deb postinst, rpm %post,
+# Matrix post-install — shared by EVERY installer (deb postinst, rpm %post,
 # Arch .INSTALL, the generic tarball's install.sh). Usage:
 #     bash /opt/quota-manager/scripts/post_install.sh <deb|rpm|arch|tarball>
 #
@@ -157,7 +157,7 @@ if [ "$pip_ok" != 1 ]; then
     echo "[netrex] ERROR: SETUP IS NOT FINISHED." >&2
     echo "[netrex] The Python dependencies could not be downloaded from pypi.org" >&2
     echo "[netrex] (no internet, or pypi.org is unreachable from this machine)." >&2
-    echo "[netrex] Netrex will NOT start until this is completed." >&2
+    echo "[netrex] Matrix will NOT start until this is completed." >&2
     echo "[netrex] Connect this machine to the internet, then run:" >&2
     echo "[netrex]     sudo bash $APP_DIR/scripts/post_install.sh ${1:-}" >&2
     echo "" >&2

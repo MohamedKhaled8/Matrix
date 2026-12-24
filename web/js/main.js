@@ -24,6 +24,7 @@ import securityPage from "./pages/security.js";
 import insightsPage from "./pages/insights.js";
 import sharePage from "./pages/share.js";
 import schedulePage from "./pages/schedule.js";
+import saverPage from "./pages/saver.js";
 import migrationPage from "./pages/migration.js";
 import { captureUi, restoreUi } from "./core/uiState.js";
 
@@ -31,6 +32,7 @@ const ROUTES = [
   { id: "overview", icon: "overview", group: "nav.main", page: overview },
   { id: "people", icon: "people", group: "nav.main", page: people, count: true },
   { id: "quota", icon: "quota", group: "nav.main", page: quotaPage },
+  { id: "saver", icon: "saver", group: "nav.main", page: saverPage },
   { id: "schedule", icon: "clock", group: "nav.main", page: schedulePage },
   { id: "network", icon: "network", group: "nav.net", page: networkPage },
   { id: "internet", icon: "internet", group: "nav.net", page: internetPage },
@@ -139,7 +141,7 @@ function sidebar(s) {
   const rail = getPrefs().rail;
   const adminName = (s.dashboard?.admin_name || "").trim() || t("side.admin"), initial = (Array.from(adminName)[0] || "A").toUpperCase();
   return h("aside", { class: "side" },
-    h("div", { class: "brand" }, h("img", { class: "logo", src: "logo.svg", alt: "" }), h("div", { class: "wm" }, "Net", h("b", {}, "rex")),
+    h("div", { class: "brand" }, h("img", { class: "logo", src: "logo.svg", alt: "" }), h("div", { class: "wm" }, "Mat", h("b", {}, "rix")),
       h("button", { type: "button", class: "collapse-btn", "aria-label": rail ? t("common.expand") : t("common.collapse"), title: rail ? t("common.expand") : t("common.collapse"),
         onclick: () => { setPref("rail", !rail); renderShell(); } }, icon("panel", 18))),
     h("nav", { class: "nav", "aria-label": "Main" }, groups.map((g) => h("div", { class: "nav-group" }, h("div", { class: "nav-glabel" }, t(g.k)),
@@ -164,7 +166,7 @@ function renderShell() {
   if (lastRoute !== s.route) { page.classList.add("enter"); lastRoute = s.route; }
   const dark = effTheme() === "dark", lang = getLang();
   const du = s.dashboard;
-  const sub = route.id === "people" ? (du ? `${num(du.users.filter((u) => !u.protected).length, 0)} ${t("sub.people")}` : "") : t(({ overview: "sub.overview", system: "sub.system", vpn: "sub.vpn", quota: "sub.quota", network: "sub.network", internet: "sub.internet", security: "sub.security", insights: "sub.insights", share: "sub.share", migration: "sub.migration" })[route.id] || "");
+  const sub = route.id === "people" ? (du ? `${num(du.users.filter((u) => !u.protected).length, 0)} ${t("sub.people")}` : "") : t(({ overview: "sub.overview", system: "sub.system", vpn: "sub.vpn", quota: "sub.quota", saver: "sub.saver", network: "sub.network", internet: "sub.internet", security: "sub.security", insights: "sub.insights", share: "sub.share", migration: "sub.migration" })[route.id] || "");
   const setLangTo = (l) => { setPref("lang", l); rerender(true); };
   const root = document.getElementById("root");
   const keep = root.firstChild && lastDrawn === s.route && !fullDraw ? captureUi(root) : null, oldSide = root.querySelector(".side");
@@ -189,7 +191,7 @@ function renderShell() {
   mount(root, shell);
   restoreUi(root, keep);
 }
-function rerender(full) { if (full) { fullDraw = true; setLang(getPrefs().lang); document.title = "Netrex"; } if (store.get().authed) renderShell(); else renderLogin(); }
+function rerender(full) { if (full) { fullDraw = true; setLang(getPrefs().lang); document.title = "Matrix"; } if (store.get().authed) renderShell(); else renderLogin(); }
 
 let hiddenDirty = false;
 document.addEventListener("visibilitychange", () => { if (!document.hidden && hiddenDirty && store.get().authed) { hiddenDirty = false; drawChanged(null, store.get()); } });

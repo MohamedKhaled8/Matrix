@@ -93,7 +93,7 @@ class HostNetwork:
 
     # -- standby gate on dnsmasq ----------------------------------------------
     def write_standby_fragment(self) -> bool:
-        body = ("# Netrex STANDBY - another server owns this network.\n"
+        body = ("# Matrix STANDBY - another server owns this network.\n"
                 "# Written by the app; removed when this box takes the network over.\n"
                 f"no-dhcp-interface={self.lan_iface}\n")
         try:

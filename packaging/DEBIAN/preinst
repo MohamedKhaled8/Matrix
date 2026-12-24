@@ -1,5 +1,5 @@
 #!/bin/bash
-# Netrex preinst - runs as root BEFORE the new files are unpacked, so the old,
+# Matrix preinst - runs as root BEFORE the new files are unpacked, so the old,
 # working application is still in /opt/quota-manager. Save it: if the new
 # version turns out not to bring the gateway back (service, LAN, internet), the
 # update guard (scripts/update_guard.sh, started by the postinst) puts it back.

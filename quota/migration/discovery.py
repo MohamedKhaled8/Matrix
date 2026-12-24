@@ -1,4 +1,4 @@
-"""LAN discovery between Netrex boxes (UDP 47820).
+"""LAN discovery between Matrix boxes (UDP 47820).
 
 Two transports, so it works even when a standby box has no IPv4 address on
 the client LAN yet:
@@ -301,7 +301,7 @@ class DiscoveryService:
         is_new = old is None
         self.peers[peer.instance_id] = peer
         if is_new:
-            log.info("discovery: found Netrex %s (%s) at %s - role %s, epoch %d, installed %s",
+            log.info("discovery: found Matrix %s (%s) at %s - role %s, epoch %d, installed %s",
                      peer.hostname, peer.key_fp, peer.addr, peer.role, peer.epoch,
                      peer.installed_at)
         if self.on_peer is not None:

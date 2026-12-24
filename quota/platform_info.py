@@ -1,6 +1,6 @@
-"""What kind of machine Netrex runs on, so the dashboard can give advice that fits.
+"""What kind of machine Matrix runs on, so the dashboard can give advice that fits.
 
-Most people who install Netrex are not network people. "The router does not
+Most people who install Matrix are not network people. "The router does not
 answer" means something completely different on a laptop with a cable (check
 the cable) than inside VMware (the virtual network card is bridged to the wrong
 host adapter, or to Wi-Fi, which never carries PPPoE). A live box spent an hour

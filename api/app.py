@@ -63,6 +63,7 @@ from api.schemas import (BundleUpdate, ConsumptionSpoofRequest, DeviceCreate,
                          VpnRoutingUpdateRequest, VpnSettingsUpdate,
                          DiskShareAccess, DiskShareCreate, FactoryReset, GatewayOff, SystemRestart,
                          ScheduleBody, SchedulePause, ScheduleSites,
+                         SaverUpdate,
                          WanRenewConfig, WanTest, WanUpdate,
                          TailscaleDisconnect)
 from api import waf as _waf
@@ -396,6 +397,8 @@ def create_app(
     disk_share_manager: Optional[object] = None,
     schedule_apply: Optional[Callable[[], object]] = None,
     schedule_sites_apply: Optional[Callable[[], object]] = None,
+    saver_apply: Optional[Callable[[], object]] = None,
+    saver_status_getter: Optional[Callable[[], Any]] = None,
     upnp_get: Optional[Callable[[], Any]] = None,
     upnp_save: Optional[Callable[[dict], Any]] = None,
     upnp_action: Optional[Callable[..., Any]] = None,
@@ -415,7 +418,7 @@ def create_app(
     # OpenAPI schema) are a structured endpoint map served to ANYONE who can
     # reach the port — a perfect recon target on a WAN-facing box. Off unless
     # explicitly enabled for a dev environment (web.docs_enabled).
-    app = FastAPI(title="Netrex", version=__version__,
+    app = FastAPI(title="Matrix", version=__version__,
                   docs_url="/api/docs" if web_cfg.docs_enabled else None,
                   redoc_url=None,
                   openapi_url="/api/openapi.json" if web_cfg.docs_enabled
@@ -728,6 +731,8 @@ def create_app(
             # per-device internet speed caps (Mbps, 0 = unlimited)
             "limit_down_mbps": float(dev.limit_down_mbps or 0.0),
             "limit_up_mbps": float(dev.limit_up_mbps or 0.0),
+            # video saver: null = follows the common setting, 0 = full speed
+            "video_mbps": dev.video_mbps,
             # per-device upstream DNS-server override (empty = inherit)
             "dns_server": dev.dns_server or "",
             "allowance_gb": allowance,
@@ -2713,6 +2718,9 @@ def create_app(
             fields["limit_up_mbps"] = body.limit_up_mbps
         if body.daily_share_gb is not None:
             fields["daily_share_gb"] = body.daily_share_gb
+        if body.video_mbps is not None:
+            fields["video_mbps"] = (None if body.video_mbps < 0
+                                    else body.video_mbps)
         if fields:
             await database.update_device(device_id, **fields)
         # Quota lives on the USER now: a quota edit through a device card is
@@ -3445,6 +3453,38 @@ def create_app(
             except Exception:  # noqa: BLE001
                 log.exception("schedules: applying allowed sites failed")
         return await _schedules_payload()
+
+    async def _saver_payload() -> dict[str, Any]:
+        """Settings + whether the kernel is really slowing video (``status``)."""
+        from quota.video_saver import DEFAULT_MBPS, VIDEO_DOMAINS
+        result = await service.get_saver()
+        result["default_mbps"] = DEFAULT_MBPS
+        result["builtin_sites"] = list(VIDEO_DOMAINS)
+        result["status"] = None
+        if saver_status_getter is not None:
+            try:
+                result["status"] = await saver_status_getter()
+            except Exception:  # noqa: BLE001 - a status probe must never 500 the panel
+                log.exception("saving: status probe failed")
+        return result
+
+    @app.get("/api/saver", dependencies=[Depends(_require_auth)])
+    async def get_saver() -> dict[str, Any]:
+        return await _saver_payload()
+
+    @app.put("/api/saver", dependencies=[Depends(_require_auth)])
+    async def set_saver(body: SaverUpdate) -> dict[str, Any]:
+        try:
+            await service.set_saver(body.enabled, body.ping, body.video,
+                                    body.mbps, body.sites)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if saver_apply is not None:
+            try:
+                await saver_apply()
+            except Exception:  # noqa: BLE001 - the tick retries within 15 s
+                log.exception("saving: immediate apply failed")
+        return await _saver_payload()
 
     @app.get("/api/logs", dependencies=[Depends(_require_auth)])
     async def logs(limit: int = 300) -> dict[str, Any]:

@@ -441,3 +441,13 @@ details.field summary{cursor:pointer;font-weight:600;font-size:13px;margin-botto
 .spin{display:inline-block;flex:none;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent,currentColor);border-radius:50%;animation:wanspin .8s linear infinite}@keyframes wanspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
 
 .upd-pre{margin:6px 0 0;padding-inline-start:20px;display:grid;gap:8px;font-size:13px;line-height:1.55}
+
+/* saving tab */
+.sv-on{display:flex;gap:10px;align-items:center}
+.sv-link{display:flex;gap:12px;align-items:center;min-width:0}
+.sv-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;min-width:0}
+.sv-row{display:grid;grid-template-columns:36px minmax(110px,1fr) minmax(130px,.8fr) minmax(200px,1.8fr);gap:14px;align-items:start;padding:12px 0}
+.sv-row.short{grid-template-columns:36px minmax(110px,1fr) minmax(130px,1fr)}
+.sv-row+.sv-row{border-top:1px solid var(--line)}
+.sv-row>.d-ic,.sv-row>.c-name{align-self:center}
+@media (max-width:760px){.sv-row,.sv-row.short{grid-template-columns:36px minmax(0,1fr)}.sv-row>.field,.sv-row>.sv-pick{grid-column:1/-1}}

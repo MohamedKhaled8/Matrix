@@ -1,7 +1,7 @@
 """Before a FRESH box may serve: is anything already serving this network?
 
 Three independent checks, any hit keeps the box in standby:
-1. Netrex discovery (a peer that says it is serving),
+1. Matrix discovery (a peer that says it is serving),
 2. DHCP probe (any DHCP server answering on the LAN NIC),
 3. ARP duplicate-address probe for the client gateway IP.
 """
@@ -32,7 +32,7 @@ class PreflightResult:
     def lines(self) -> list[str]:
         out = []
         for p in self.netrex_peers:
-            out.append(f"Netrex '{p['hostname']}' at {p['addr']} - role {p['role']}, "
+            out.append(f"Matrix '{p['hostname']}' at {p['addr']} - role {p['role']}, "
                        f"installed {p['installed_at'] or 'unknown'}, "
                        f"{'SERVING' if p['serving'] else 'not serving'}")
         for o in self.dhcp_offers:

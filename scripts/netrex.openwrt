@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# /etc/init.d/netrex — OpenWrt procd service script for Netrex
+# /etc/init.d/netrex — OpenWrt procd service script for Matrix
 #
 # Easiest: sh scripts/install_openwrt.sh   (does all of this, apk or opkg)
 # Manual install:
@@ -22,7 +22,7 @@ PIDFILE="/var/run/netrex.pid"
 
 start_service() {
     [ -d "$APP_DIR" ] || {
-        echo "Netrex directory not found at $APP_DIR" >&2
+        echo "Matrix directory not found at $APP_DIR" >&2
         return 1
     }
 

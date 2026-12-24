@@ -1,6 +1,8 @@
-# Netrex — Developer Guide
+# Matrix — Developer Guide
 
-> **Naming.** The project was called *Quota Manager* until the Netrex rename.
+> **Naming.** Matrix is built on *Netrex* (github.com/UserJoo9/Netrex), which was
+> called *Quota Manager* before. The `netrex` service, packages and commands keep
+> that name so nothing on an installed box breaks.
 > Only user-facing names changed. Every internal identifier keeps the old name
 > on purpose: `/opt/quota-manager`, the
 > `quota-wan-ppp` service, `/etc/quota-gateway`,
@@ -9,8 +11,9 @@
 > as `quota-manager.gpg` for old installs and updaters), the apt
 > `Origin`/`Label: Quota Manager` (apt refuses a repo whose Origin/Label changed
 > without `--allow-releaseinfo-change`), and the passkey `USER_ID` (changing it
-> orphans registered passkeys). The updater tries `UserJoo9/Netrex` first and
-> falls back to `UserJoo9/QuotaManager`; `quota/apt_source.py` moves 0.5.8+
+> orphans registered passkeys). The updater asks only
+> `MohamedKhaled8/Matrix` (a box configured with an upstream name still tries
+> `UserJoo9/Netrex`, then `UserJoo9/QuotaManager`); `quota/apt_source.py` moves 0.5.8+
 > boxes from `UserJoo9.github.io/QuotaManager` to `UserJoo9.github.io/Netrex`
 > once the new Pages site serves the repo.
 >
@@ -429,7 +432,7 @@ below.
 
 ## Moving to a new server (take-over, `quota/migration/`)
 
-Goal: install Netrex on a new machine on the SAME LAN without ever running two DHCP
+Goal: install Matrix on a new machine on the SAME LAN without ever running two DHCP
 servers, then move everything to it with one code and two clicks. The new box takes the
 network immediately; the old box steps aside (standby) and can be switched off. Moving
 back later is the same flow in the other direction (install/run on the old box, take over).
@@ -446,7 +449,7 @@ programs nothing (no nft/tc/NAT/self-heal). `hostnet.ensure_standby()` writes
 the LAN NIC and turns off ICMP redirects. The dashboard still runs on the box's own IP.
 
 **Preflight** (`preflight.py`, also `python3 -m quota.migration preflight`): for a fresh
-install, three probes: Netrex discovery, a raw DHCPDISCOVER (ignoring our own MAC), and an
+install, three probes: Matrix discovery, a raw DHCPDISCOVER (ignoring our own MAC), and an
 ARP probe of the gateway IP. Any hit = standby.
 
 **Discovery** (`discovery.py`): signed JSON (`netrex-disco/1`) on UDP 47820, IPv4 directed
@@ -1039,6 +1042,71 @@ either way.
 
 ---
 
+### Ping protection: guarantees fit the line
+
+An HTB class whose own `rate` is not used up **always sends**, whatever its
+parents' limits say (`htb_activate_prios` puts a `HTB_CAN_SEND` leaf straight
+into the send row). The leaves used to be programmed with `rate` = `ceil` = the
+device's cap, so caps adding up to more than the line (5 × 10 Mbps on 30) broke
+the total: the queue moved back into the modem and pings jumped.
+With `TcShaper.ping_guard` on (Saving tab, `ping_guard_enabled`, default on),
+`_guarantee_factor` scales every leaf's `rate` down so their sum fits the
+direction total; `ceil` stays the cap, so a device alone still reaches it by
+borrowing. Nothing changes while the caps fit the line. With it off every leaf
+keeps `rate` = `ceil`, as before, except classes that exist only for the video
+saver (a device with no cap): those are always scaled, or the saver would hand
+such a device a guarantee it never had. Still open: several
+devices of ONE person can together exceed that person's cap when their own
+rates add up to more than it (line total still holds).
+
+---
+
+## Saving tab (`web/js/pages/saver.js`, `quota/video_saver.py`)
+
+`saver_enabled` is the master switch over the video saver
+(`video_saver_enabled`) and ping protection (`ping_guard_enabled`). Off = the
+same `tc` commands, dnsmasq lines and nft tables as without the tab (after
+having been on, an empty `inet quota_video` table and a comment-only
+`quota-video.conf` remain). The choices under it are kept. Per-device internet
+speed on the page is the ordinary `limit_down_mbps`; quotas and the ad blocker
+are links only.
+
+### Video saver
+
+Slows only video so adaptive players (YouTube, TikTok, Netflix…) settle on a
+lower quality by themselves; nothing is decrypted or re-encoded.
+
+- **Recognising**: `dns_rules.render_video_sites` writes
+  `/etc/dnsmasq.d/quota-video.conf` (`nftset=/googlevideo.com/…/4#inet#quota_video#video4,6#…#video6`)
+  through the same validation / rollback path as the other files. `VIDEO_DOMAINS`
+  lists the servers that carry the media, not the sites' pages. dnsmasq uses only
+  the most specific `nftset=` line of a name, so a site that is also on the
+  schedule's allowed list gets a line naming both features' sets. No file is
+  written when dnsmasq has no `nftset` (`dnsmasq --version`, 2.87+) or in
+  external-DNS mode.
+- **Marking**: `VideoMarker` owns `inet quota_video` (forward, priority 10,
+  after `quota_gateway`): `ip saddr @video4` / `ip6 saddr @video6` →
+  counter `video_down` + `meta mark | 0x4000000`. It never drops, never flushes
+  the sets (elements expire after 2 days), and re-checks every 60 s that the
+  table still exists.
+- **Slowing** (`TcShaper`, download tree only): the rate map's `video` (Mbps)
+  turns a device's class into a parent of two: `1:0x4000+2i` everything else
+  (up to the device's cap, `prio 0`) and `1:0x4001+2i` video (`ceil` = the video
+  speed, `prio 1`). A `fw` filter on the mark + a catch-all hang on the DEVICE
+  class with `protocol all`, so one pair serves IPv4 and IPv6. A kernel that
+  rejects this gets the tree rebuilt without it (`video_supported = False`);
+  ordinary limits are never lost over the saver.
+- **Settings** (`service.get_saver` / `set_saver`): `video_saver_mbps` (1.5),
+  `video_saver_sites`; `devices.video_mbps` (NULL = common setting, 0 = full
+  speed). With shaping off or no download line speed, `_sync_shaping` builds the
+  download tree at the LAN rate with all caps zeroed, so only video is limited.
+- **Limits**: a device with its own resolver (Private DNS to a provider, browser
+  DoH, VPN app) is not recognised. Photos on Facebook/Instagram and possibly
+  Google Play downloads share servers with video. Checked with fakes only: not
+  yet run on a real kernel or a real phone.
+
+---
+
 ## Internet schedules (`quota/schedules.py`, `quota/schedule_nft.py`)
 
 Time-based internet cuts per person / device (issue #32).
@@ -1083,7 +1151,7 @@ Time-based internet cuts per person / device (issue #32).
   it during a cut. IPv6 rules mirror IPv4 (rule 9); validated in a real-kernel
   lab for IPv4 + MAC only (the lab had no IPv6).
 - **Turning the gateway off** (`scripts/gateway_off.sh`) deletes
-  `quota_schedule` with the other tables, so no device stays cut until its
+  `quota_schedule` (and `quota_video`) with the other tables, so no device stays cut until its
   kernel timeout.
 - **Dashboard**: `/api/dashboard` adds `schedule: {until_ts, names}` per
   device and `{until_ts, names, devices}` per user; page `web/js/pages/schedule.js`.
@@ -2034,7 +2102,7 @@ The one and only dashboard, served at `/` (the former `/ui/` address and any old
 - **Shell** (`js/main.js`): hash router (`#/overview` … `#/system`), a tiny store (`core/store.js`) fed by the `/ws` dashboard snapshot, `core/api.js` (cookie session + `X-QM-CSRF`; 401 → login; English server messages that users meet — wrong password, wrong 2FA code, bare `HTTP nnn` — are mapped to the UI language in `nice()`), `core/i18n.js` (`t(key)`, AR/EN dictionaries in `js/i18n/`, numbers/MACs wrapped in LRI/PDI so RTL never reorders them), `core/prefs.js` (theme, accent, fx, density, language → `data-*` on `<html>`), the privacy eye (`quota_privacy_hide`, shared with the classic UI).
 - **Redraw rule** (`drawChanged`): a live snapshot rebuilds the page **except while an `input/select/textarea` has focus** (typing is never wiped). Consequence: after an Enter-submit that leaves the field focused, call `ctx.rerender()` and re-focus (see Share → text), otherwise the list stays stale until blur.
 - **Confirm convention**: destructive buttons are *armed* on the first tap (`.armed`, label "Tap again to confirm", auto-disarm after 4 s) and act on the second: kick/blacklist, enable/remove HTTPS, MAC allow/deny entries, Share "clear" / "delete all", firewall apply/revert, VPN node delete, 2FA off.
-- **Pages** (`js/pages/`): overview, people, quota, network, internet (+`internetWan`), security (+`securityDns`), vpn, insights, share (+`shareLive`), system (+`systemTabs`). DNS preset names/descriptions are translated client-side by preset id (`dns.cat.<id>.n|d`, falling back to the server text for unknown ids).
+- **Pages** (`js/pages/`): overview, people, quota, saver, network, internet (+`internetWan`), security (+`securityDns`), vpn, insights, share (+`shareLive`), system (+`systemTabs`). DNS preset names/descriptions are translated client-side by preset id (`dns.cat.<id>.n|d`, falling back to the server text for unknown ids).
 - **Overview window labelling (1a)** — the hero and the "Usage by day" chart
   both read the same `usage_daily` table and only the window differs: the
   hero's used number is the bundle period (`get_period_usage_total`, since
@@ -2099,8 +2167,8 @@ same release pipeline that publishes the `.deb` (see the release section):
   snapshot carries an `update` key so the banner appears without a reload; the
   dashboard banners once per version (`localStorage quota_update_banner`).
 
-**Repository rename (Netrex).** `repo_candidates()` expands the default / legacy
-/ new name into `[UserJoo9/Netrex, UserJoo9/QuotaManager]`; `Updater._fetch_release`
+**Release repository.** An empty `updates.repo` means `MohamedKhaled8/Matrix` alone.
+`repo_candidates()` expands an upstream name into `[UserJoo9/Netrex, UserJoo9/QuotaManager]`; `Updater._fetch_release`
 asks them in that order and the FIRST that answers wins (`self.repo` then feeds
 the CHANGELOG and asset URLs). Versions of two candidates are deliberately never
 compared (a stale/unrelated repo under the other name must not out-vote the
@@ -2661,6 +2729,7 @@ sets a session cookie. The dashboard client uses the same endpoints.
 | POST / PUT / DELETE | `/api/schedules`, `/api/schedules/{id}` | `{name, enabled, users, devices, windows: [{days, start, end}], skip_dates}` validated by `quota/schedules.py` (422 bad input, 404 unknown id); returns the list above and programs the kernel at once |
 | POST | `/api/schedules/{id}/pause` | `{minutes: 0..1440}` bonus time (0 ends it) |
 | PUT | `/api/schedule-sites` | `{sites: [domains]}` always-allowed sites (normalized like domain rules, max 200) |
+| GET / PUT | `/api/saver` | `{enabled (master), ping, video, mbps, sites}` (PUT: any subset, 422 on a bad speed/site) + `{default_mbps, builtin_sites, status: {state, addresses, bytes}}`; `state` = `on`, `off`, or why it cannot work (`external_dns`, `no_nftset`, `no_shaper`, `unavailable`, `error`). One device: `PATCH /api/devices/{id}` `{video_mbps}` (0 = full speed, -1 = common setting) |
 | GET | `/api/disks` | `quota/disk_share.py`: `{samba, cifs, installing, install_error, disks: [lsblk filesystems, system disk excluded], shares: [{name, source, uuid\|remote, writable, present, active}]}` |
 | POST | `/api/disks/share` | `{"source": "disk", "uuid", "name", "writable"}` or `{"source": "network", "remote": "//host/share", "user", "password", "name", "writable"}` → stored in `settings.disk_shares` (password only in a 0600 file under `/etc/quota-gateway/smb-credentials/`), mounted under `/srv/quota-share/<name>` (disk by UUID, network with `mount -t cifs`), published in `/etc/samba/quota-shares.conf`, included as the FIRST line of `smb.conf` so its `[global]` applies to every share: `interfaces = lo <LAN NIC>` + `bind interfaces only` (never `ppp0`), `hosts allow` = loopback + the engine's local IPv4 networks `EXCEPT` every cut-off device IP (fed by the tick via `DiskShareManager.set_clients`, cache-gated, `smbcontrol smbd reload-config`), guest access as the system user `quotashare` (not root), `follow symlinks = no`, `wide links = no`. Per share: `access="selected"` adds a share-level `hosts allow` of the chosen devices' current IPs; per-device levels go in `/etc/samba/quota-share.d/<share>-<ip>.conf` via `include = …-%I.conf`. A minute heal loop unmounts unplugged disks, remounts them when back, and retries unreachable CIFS folders every 5 min (mount bounded to 20 s, startup never waits). IPv4 only 409 duplicate name/disk/folder, 404 unknown or system disk, 422 bad name/remote |
 | PUT | `/api/disks/share/{name}` | change who may open a share: `{"access": "all"\|"selected", "writable", "devices": {mac: "rw"\|"ro"\|"none"}}` (MACs normalized, bad entries dropped); remounts when the read/write need changes |
@@ -2792,6 +2861,8 @@ QuotaManager/
 │   │                         #   who is off right now (pure, no I/O)
 │   ├── schedule_nft.py       # ScheduleFirewall: inet quota_schedule table, devices
 │   │                         #   with kernel timeouts, allowed-site sets (nftset)
+│   ├── video_saver.py        # VideoMarker: inet quota_video table marking video packets,
+│   │                         #   built-in video-server list (slowed per device in shaping.py)
 │   ├── vpn_manager.py        # VpnManager: sing-box process supervisor, Clash API (9090),
 │   │                         #   traffic metrics, policy routing, persistent auto-healing
 │   ├── vpn_parser.py         # parse_vpn_link (VLESS/VMess/Trojan/Shadowsocks/WireGuard),

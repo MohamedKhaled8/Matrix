@@ -1,4 +1,4 @@
-# RPM spec for Netrex (Fedora / RHEL family). __VERSION__ and __PAYLOAD__
+# RPM spec for Matrix (Fedora / RHEL family). __VERSION__ and __PAYLOAD__
 # are substituted by the release workflow; the payload is the same staged tree
 # the .deb ships (/opt/quota-manager).
 # The payload ships the bundled sing-box binary; the .deb is "all" the same way.
@@ -11,7 +11,7 @@ Version:        __VERSION__
 Release:        1
 Summary:        Fair-split metered-internet quota gateway
 License:        Apache-2.0
-URL:            https://github.com/UserJoo9/Netrex
+URL:            https://github.com/MohamedKhaled8/Matrix
 BuildArch:      noarch
 Obsoletes:      quota-manager < 0.6.0
 AutoReqProv:    no

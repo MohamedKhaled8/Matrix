@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Netrex - generic installer for any systemd-based Linux distro.
-# Run as root from inside the unpacked release tarball:
+# Matrix - generic installer for any systemd-based Linux distro.
+# Run as root from the unpacked tarball (from a git checkout: packaging/generic/install.sh):
 #     sudo ./install.sh                # install / upgrade (installs distro deps)
 #     sudo ./install.sh --no-deps      # skip the package-manager step
 #     sudo ./install.sh --uninstall    # remove the app (keeps data + config)
@@ -11,6 +11,8 @@ APP_DIR=/opt/quota-manager
 SERVICE=netrex            # quota-gateway is kept as its alias (old installs only have that name)
 OLD_SERVICE=quota-gateway
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# In a git checkout this file is packaging/generic/install.sh, not the root.
+[ -f "$HERE/run.py" ] || HERE="$(cd "$HERE/../.." && pwd)"
 NO_DEPS=0
 UNINSTALL=0
 for a in "$@"; do

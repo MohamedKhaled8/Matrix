@@ -79,6 +79,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from quota.nftables import resolve_local_networks
+from quota.video_saver import VIDEO_MARK
 from quota.lan_interface import (LanRequest, LanResolutionError, LanSelection,
                                  resolve_lan)
 
@@ -113,6 +114,19 @@ def _device_class(devid: int) -> str:
 def _device_qdisc(devid: int) -> str:
     """fq_codel qdisc handle for a device leaf (matches its class minor)."""
     return f"0x{0x8000 + int(devid):x}:"
+
+
+def _split_classes(index: int) -> tuple[str, str]:
+    """(everything-else, video) classids of the ``index``-th device whose video
+    is slowed. A range of its own (1:0x4000 up), between the user classes and
+    the device classes; renumbered freely because every change rebuilds the
+    whole tree."""
+    base = 0x4000 + 2 * index
+    return f"1:0x{base:x}", f"1:0x{base + 1:x}"
+
+
+#: Room between the split classes (0x4000) and the device classes (0x8000).
+MAX_VIDEO_SPLITS = 0x2000
 
 
 def _rate(mbps: float) -> str:
@@ -324,6 +338,13 @@ class TcShaper:
         #: topology): the REAL bottleneck queue is on ppp0, not on the LAN NIC.
         self._ppp: tuple[str, int] | None = None
         self._ppp_dev_shaped = ""
+        #: Scale the devices' guarantees down to the line when their caps add
+        #: up to more than it (Saving tab, see _guarantee_factor). Set by the
+        #: gateway before update_state; False = guarantee equals the cap.
+        self.ping_guard = False
+        #: False once this kernel refused the per-device video classes; the
+        #: ordinary speed limits then keep working without them.
+        self.video_supported = True
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -499,10 +520,11 @@ class TcShaper:
              round(float(e.get("up") or 0.0), 3),
              round(float(e.get("user_down") or 0.0), 3),
              round(float(e.get("user_up") or 0.0), 3),
+             round(float(e.get("video") or 0.0), 3),
              tuple(sorted(e.get("ip6") or ())))
             for e in self._rate_map)
         return (self._enabled, self._fair_sharing, self._vpn_active, self._ppp,
-                self._rates_measured, self._line_margin_pct,
+                bool(self.ping_guard), self._rates_measured, self._line_margin_pct,
                 getattr(self, "_vpn_pct", 0.0),
                 self._vpn_margin_pct, round(self._total_down, 3),
                 round(self._total_up, 3), self._lan_rate_mbps,
@@ -753,6 +775,18 @@ class TcShaper:
                      "fq_codel"],
                 ]
                 continue
+            if self.video_supported and any(
+                    float(e.get("video") or 0.0) > 0 for e in self._rate_map):
+                # The video classes are an extra: never lose everyone's speed
+                # limits over them. Rebuild once without the split; a failure
+                # with another cause shows up again and degrades as before.
+                self.video_supported = False
+                log.warning("tc rejected the tree with the video classes (%s) "
+                            "— rebuilding without the video saver",
+                            (out or "").strip())
+                self._teardown()
+                self._tree_dirty = True
+                return self._apply()
             self._fail(f"{argv[0]} failed: {(out or '').strip()}")
             self._teardown()
             return False
@@ -933,6 +967,9 @@ class TcShaper:
 
         total_dev_count = sum(len(grp["devs"]) for grp in by_user.values())
         fair_base_rate = max(0.256, round(stotal / max(total_dev_count, 1), 3)) if total_dev_count > 0 else stotal
+        guarantee = 1.0 if self._fair_sharing else self._guarantee_factor(
+            by_user, match_field, stotal)
+        splits = 0
 
         for uid in sorted(by_user):
             grp = by_user[uid]
@@ -942,14 +979,20 @@ class TcShaper:
                 leaves = list(grp["devs"])
             else:
                 leaves = [e for e in grp["devs"]
-                          if _effective(float(e.get(dev_attr) or 0.0),
-                                        cap, stotal) is not None]
+                          if self._leaf_ceil(e, cap, match_field, stotal)
+                          is not None]
             if not leaves:
                 continue  # every one of this user's devices is unlimited (non-fair mode)
 
             user_ceil = min(cap, stotal) if cap > 0 else stotal
             if self._fair_sharing:
                 user_rate = min(user_ceil, max(0.256, round(fair_base_rate * len(leaves), 3)))
+            elif guarantee < 1.0 and (self.ping_guard or any(
+                    self._video_only(e, cap, match_field, stotal)
+                    for e in leaves)):
+                user_rate = min(user_ceil, sum(
+                    self._leaf_rate(e, cap, match_field, stotal, guarantee)
+                    for e in leaves))
             else:
                 user_rate = user_ceil
 
@@ -965,17 +1008,25 @@ class TcShaper:
                     dev_ceil = eff if eff is not None else user_ceil
                     dev_rate = min(fair_base_rate, dev_ceil)
                 else:
-                    if eff is None:
+                    ceil = self._leaf_ceil(e, cap, match_field, stotal)
+                    if ceil is None:
                         continue
-                    dev_ceil = eff
-                    dev_rate = eff
+                    dev_ceil = ceil
+                    dev_rate = self._leaf_rate(e, cap, match_field, stotal,
+                                               guarantee)
 
                 dev_cid = _device_class(int(e["device_id"]))
                 cmds.append(["tc", "class", "add", "dev", dev, "parent",
                              user_cid, "classid", dev_cid, "htb",
                              "rate", _rate(dev_rate), "ceil", _rate(dev_ceil),
                              *_burst(dev_ceil), *extra_quantum])
-                if aqm_args:
+                video = self._video_rate(e, match_field)
+                if 0 < video < dev_ceil and splits < MAX_VIDEO_SPLITS:
+                    cmds += self._video_split_cmds(
+                        dev, dev_cid, splits, dev_rate, dev_ceil, video,
+                        aqm_args, extra_quantum)
+                    splits += 1
+                elif aqm_args:
                     cmds.append(["tc", "qdisc", "add", "dev", dev, "parent",
                                  dev_cid, "handle", _device_qdisc(int(e["device_id"])),
                                  *aqm_args])
@@ -989,6 +1040,90 @@ class TcShaper:
                                  "1:", "protocol", "ipv6", "prio", "5", "u32",
                                  "match", "ip6", match_field, f"{a6}/128",
                                  "flowid", dev_cid])
+        return cmds
+
+    def _video_rate(self, entry: dict[str, Any], match_field: str) -> float:
+        """Video speed of one device in the download tree (0 = not slowed)."""
+        if match_field != "dst" or not self.video_supported:
+            return 0.0
+        return max(0.0, float(entry.get("video") or 0.0))
+
+    def _leaf_ceil(self, entry: dict[str, Any], user_cap: float,
+                   match_field: str, total: float) -> float | None:
+        """The most one device may use. None = it needs no class of its own: it
+        has no limit AND its video is not slowed."""
+        own = float(entry.get("down" if match_field == "dst" else "up") or 0.0)
+        eff = _effective(own, user_cap, total)
+        if eff is None and self._video_rate(entry, match_field) > 0:
+            return total
+        return eff
+
+    def _video_only(self, entry: dict[str, Any], user_cap: float,
+                    match_field: str, total: float) -> bool:
+        """A device with no speed limit that has a class only for its video."""
+        own = float(entry.get("down" if match_field == "dst" else "up") or 0.0)
+        return (_effective(own, user_cap, total) is None
+                and self._video_rate(entry, match_field) > 0)
+
+    def _leaf_rate(self, entry: dict[str, Any], user_cap: float,
+                   match_field: str, total: float, factor: float) -> float:
+        """What one device is guaranteed (HTB ``rate``). Without the ping
+        guard it is the device's own cap, except for a class that exists only
+        for the video saver: that one must never guarantee a device the whole
+        line, which it did not have before the saver."""
+        ceil = self._leaf_ceil(entry, user_cap, match_field, total) or 0.0
+        if factor >= 1.0 or not (self.ping_guard or self._video_only(
+                entry, user_cap, match_field, total)):
+            return ceil
+        return min(ceil, max(0.064, round(ceil * factor, 3)))
+
+    def _guarantee_factor(self, by_user: dict[int | None, dict[str, Any]],
+                          match_field: str, total: float) -> float:
+        """How far device guarantees must shrink to fit the line (1.0 = fit).
+
+        An HTB class below its ``rate`` always sends, whatever its parents'
+        limits say. With ``rate`` = the device's own cap, five phones at 10
+        Mbps on a 30 Mbps line could pull 50: the queue then builds in the
+        ISP's modem instead of here and everyone's ping jumps. When the caps
+        add up to more than the line, the guarantees are scaled down to the
+        line and each device borrows the rest up to its cap (``ceil``), so one
+        phone alone still gets its full speed."""
+        attr = "cap_down" if match_field == "dst" else "cap_up"
+        asked = sum(self._leaf_ceil(e, grp[attr], match_field, total) or 0.0
+                    for grp in by_user.values() for e in grp["devs"])
+        return total / asked if asked > total > 0 else 1.0
+
+    @staticmethod
+    def _video_split_cmds(dev: str, dev_cid: str, index: int, rate: float,
+                          ceil: float, video: float, aqm_args: list[str],
+                          extra: list[str]) -> list[list[str]]:
+        """Split one device's class in two: marked video at ``video`` Mbps, and
+        everything else at the device's full speed. The device's own class
+        stays above both, so its total limit still holds. ``prio 1`` lets pages
+        and games go before video whenever there is spare speed to hand out.
+
+        The filters hang on the device class, not on the root: the root's
+        address filters (IPv4 and IPv6) already lead here, so one pair serves
+        both families."""
+        rest_cid, video_cid = _split_classes(index)
+        video_rate = max(0.032, round(min(video, rate / 2), 3))
+        rest_rate = max(0.032, round(rate - video_rate, 3))
+        cmds: list[list[str]] = []
+        for cid, r, c, prio in ((rest_cid, rest_rate, ceil, "0"),
+                                (video_cid, video_rate, video, "1")):
+            cmds.append(["tc", "class", "add", "dev", dev, "parent", dev_cid,
+                         "classid", cid, "htb", "rate", _rate(r), "ceil",
+                         _rate(c), *_burst(c), "prio", prio, *extra])
+            if aqm_args:
+                cmds.append(["tc", "qdisc", "add", "dev", dev, "parent", cid,
+                             "handle", f"{cid.split(':')[1]}:", *aqm_args])
+        cmds.append(["tc", "filter", "add", "dev", dev, "parent", dev_cid,
+                     "protocol", "all", "prio", "1", "handle",
+                     f"0x{VIDEO_MARK:x}/0x{VIDEO_MARK:x}", "fw", "classid",
+                     video_cid])
+        cmds.append(["tc", "filter", "add", "dev", dev, "parent", dev_cid,
+                     "protocol", "all", "prio", "2", "u32", "match", "u32",
+                     "0", "0", "flowid", rest_cid])
         return cmds
 
     def _teardown(self) -> None:

@@ -1,11 +1,11 @@
 """New/unknown-device alert via webhook (issue #132).
 
-Netrex already *detects* a brand-new device the moment it appears — a DHCP
+Matrix already *detects* a brand-new device the moment it appears — a DHCP
 lease auto-registers it in the pending lock, and the ARP rogue scan catches
 static-IP hosts that never ask for a lease. This module is only the missing
 push layer: one generic webhook (``POST`` JSON to an admin-configured URL)
 that covers ntfy, Telegram bots, Home Assistant, Discord/Slack webhooks and
-custom scripts without Netrex carrying each integration.
+custom scripts without Matrix carrying each integration.
 
 Noise rules (the important part):
 
@@ -119,7 +119,7 @@ def test_payload(ts: float | None = None) -> dict[str, Any]:
     when = _dt.datetime.fromtimestamp(
         time.time() if ts is None else ts, _dt.timezone.utc)
     return {"event": "test", "timestamp": when.isoformat(),
-            "message": "Netrex webhook test — new-device alerts are wired up."}
+            "message": "Matrix webhook test — new-device alerts are wired up."}
 
 
 def _urllib_transport(url: str, payload: dict[str, Any],
@@ -128,7 +128,7 @@ def _urllib_transport(url: str, payload: dict[str, Any],
     req = urllib.request.Request(
         url, data=body, method="POST",
         headers={"Content-Type": "application/json",
-                 "User-Agent": "Netrex"})
+                 "User-Agent": "Matrix"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return int(resp.status)
 

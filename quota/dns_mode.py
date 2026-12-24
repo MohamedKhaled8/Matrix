@@ -1,12 +1,12 @@
 """External DNS / DHCP-only mode (issue #125).
 
-By default Netrex is the clients' DNS server: DHCP hands out the gateway
+By default Matrix is the clients' DNS server: DHCP hands out the gateway
 (``dhcp-option=6`` in the setup-owned ``quota-gateway.conf``), dnsmasq
 forwards upstream, and the NAT table force-redirects every client port-53
 packet to the box so filtering/history always apply.
 
 In *external* mode a separate resolver (AdGuard Home, Pi-hole, …) does DNS
-while Netrex keeps DHCP, routing, quota, shaping and the firewall:
+while Matrix keeps DHCP, routing, quota, shaping and the firewall:
 
 * DHCP hands clients the configured external server(s) instead — via the
   app-owned fragment ``/etc/dnsmasq.d/quota-dns-mode.conf``; the untagged
@@ -155,7 +155,7 @@ def fragment(cfg: dict[str, Any]) -> str:
         return ""
     servers = ",".join(external_servers(cfg))
     return (
-        "# Netrex external DNS mode (generated, do not edit by hand).\n"
+        "# Matrix external DNS mode (generated, do not edit by hand).\n"
         "# DHCP-only: the built-in DNS listener is off and clients are handed\n"
         "# the external resolver. Removing this file (built-in mode) restores\n"
         "# the gateway as the DNS server.\n"

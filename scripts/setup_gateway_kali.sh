@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex — gateway setup for a Debian/Kali laptop (wired, one NIC)
+#  Matrix — gateway setup for a Debian/Kali laptop (wired, one NIC)
 # ---------------------------------------------------------------------------
 #  Run as root on the gateway laptop:
 #      sudo bash scripts/setup_gateway_kali.sh
@@ -241,7 +241,7 @@ PPP_IF="${WAN_IF:-$LAN_IF}"
 # --- 0. preflight ------------------------------------------------------------
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo bash scripts/setup_gateway_kali.sh)"
 pgrep -f "run\.py" >/dev/null 2>&1 && die \
-    "the Netrex app is RUNNING (run.py). Stop it first (systemctl stop \
+    "the Matrix app is RUNNING (run.py). Stop it first (systemctl stop \
 netrex) — it owns the live nftables table and this script must not \
 reconfigure the network under it."
 [ -n "$LAN_IF" ] || die "could not auto-detect a wired (Ethernet) LAN interface \
@@ -289,7 +289,7 @@ fi
 log "[1/8] enabling IPv4 and IPv6 forwarding (Dual-Stack)"
 mkdir -p /etc/sysctl.d
 cat > /etc/sysctl.d/99-quota-gateway.conf <<EOF
-# Netrex gateway — Dual-Stack IPv4 + IPv6 & Flow Accounting
+# Matrix gateway — Dual-Stack IPv4 + IPv6 & Flow Accounting
 net.ipv4.ip_forward = 1
 net.netfilter.nf_conntrack_acct = 1
 net.ipv6.conf.all.disable_ipv6 = 0
@@ -646,7 +646,7 @@ chown dnsmasq:dnsmasq /var/lib/misc/dnsmasq.leases 2>/dev/null \
     || chown dnsmasq:nogroup /var/lib/misc/dnsmasq.leases 2>/dev/null || true
 if wan_mode; then
 cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Netrex gateway — WAN mode (no router on the LAN; the box dials PPPoE)
+# Matrix gateway — WAN mode (no router on the LAN; the box dials PPPoE)
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the AP's is disabled). Be
@@ -665,13 +665,13 @@ $DNS_OPTION_LINE
 no-resolv
 all-servers
 server=$UPSTREAM_DNS
-# Log new leases so Netrex can learn MAC<->IP bindings
+# Log new leases so Matrix can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
 else
 cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Netrex gateway
+# Matrix gateway
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the router's is disabled). Be
@@ -694,7 +694,7 @@ no-resolv
 all-servers
 server=$WAN_GATEWAY
 server=$UPSTREAM_DNS
-# Log new leases so Netrex can learn MAC<->IP bindings
+# Log new leases so Matrix can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
@@ -731,7 +731,7 @@ fi
 CFG_HISTORY_LOG="${CFG_HISTORY_LOG:-/var/log/quota-dnsmasq.log}"
 mkdir -p "$CONF_DIR"
 cat > /etc/dnsmasq.d/quota-dnslog.conf <<EOF
-# Netrex — per-device browsing history (tailer: quota/dnslog.py)
+# Matrix — per-device browsing history (tailer: quota/dnslog.py)
 # Setup owns this file; quota-gateway.conf is the only one the scripts rewrite.
 log-queries=extra
 log-async=20
@@ -789,7 +789,7 @@ else
 fi
 cat > "$CONF_DIR/nftables.gateway.nft" <<EOF
 #!/usr/sbin/nft -f
-# Netrex gateway — client-subnet NAT (infrastructure).
+# Matrix gateway — client-subnet NAT (infrastructure).
 # The app adds per-device counters + the 'blocked' set in the SEPARATE table
 # 'inet quota_gateway' (q_up_<ip> / q_down_<ip>, dots->underscores). Forwarded
 # packets hit that table's forward hook before this postrouting NAT, so the
@@ -909,7 +909,7 @@ not installed — WAN mode cannot dial. Install the 'ppp' package, then re-run."
     fi
     {
         cat <<EOF
-# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
+# Matrix PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
 persist
@@ -963,7 +963,7 @@ ISP lines reject. Set both and re-run to dial properly."
     if [ -n "$PPPD_BIN" ]; then
         cat > "$PPP_STAGE/unit" <<EOF
 [Unit]
-Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
+Description=Matrix PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
 Wants=network-online.target
 # Never give up: after a power cut the modem/ONT can take minutes to answer.
@@ -1249,7 +1249,7 @@ if [ -L /etc/systemd/system/netrex.service ]; then
 fi
 cat > /etc/systemd/system/netrex.service <<EOF
 [Unit]
-Description=Netrex gateway (accounting + quota enforcement)
+Description=Matrix gateway (accounting + quota enforcement)
 After=$AFTER_DEP
 
 [Service]
@@ -1289,7 +1289,7 @@ if wan_mode; then
     echo
     if [ "$_UPDATE_RUN" = 1 ]; then
         echo "  Updated. Your settings were kept (WAN mode, PPPoE and the client network),"
-        echo "  and Netrex is being started again by the package."
+        echo "  and Matrix is being started again by the package."
         echo "  Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u netrex -f"
     else
         echo "  NEXT STEPS (WAN mode — do the venv FIRST, exactly as in the LAN report:"
@@ -1316,7 +1316,7 @@ if wan_mode; then
         echo "   3) A static-IP device now has NO second router to bypass to: its only"
         echo "      gateway is $CLIENT_IP, so every byte crosses the box (quota +"
         echo "      blocks apply to it like any DHCP device). Keep IPv6/RA off on the"
-        echo "      router/AP (Netrex is IPv4-only)."
+        echo "      router/AP (Matrix is IPv4-only)."
         echo "   4) The dashboard WAN tab shows ppp0 state and toggles back to 'lan'"
         echo "      (applies on the next restart). Reverting fully = router back to"
         echo "      routed mode + re-run this script WITHOUT QUOTA_TOPOLOGY=wan."
@@ -1334,7 +1334,7 @@ else
     echo "  LAN interface : $LAN_IF (wired)"
     echo
     if [ "$_UPDATE_RUN" = 1 ]; then
-        echo "  Updated. Your settings were kept and Netrex is being started again by the"
+        echo "  Updated. Your settings were kept and Matrix is being started again by the"
         echo "  package.   Dashboard:  http://$CLIENT_IP:8080   Logs: journalctl -u netrex -f"
     else
         echo "  NEXT STEPS (do the venv FIRST — it must exist before (re)running this"
@@ -1346,7 +1346,7 @@ else
         echo "      (it is idempotent) so the unit picks up the venv interpreter."
         echo "   2) On the ROUTER: disable its DHCP server (leave WiFi + NAT on)."
         echo "      ALSO on the ROUTER: turn OFF IPv6 / Router Advertisement (RA) on"
-        echo "      the WiFi + LAN. Netrex counts and blocks IPv4 ONLY; the"
+        echo "      the WiFi + LAN. Matrix counts and blocks IPv4 ONLY; the"
         echo "      sysctl above only disables IPv6 on THIS laptop, which does NOT"
         echo "      stop the router handing IPv6 to WiFi clients. If the router/ISP is"
         echo "      dual-stack, client IPv6 traffic goes client->router->ISP and NEVER"

@@ -1,4 +1,4 @@
-"""Netrex (formerly Quota Manager) entrypoint.
+"""Matrix (formerly Quota Manager) entrypoint.
 
 Wires every layer together in one process on the Linux gateway (Kali/Debian).
 The kernel owns the network path: dnsmasq serves DHCP + DNS on a dedicated
@@ -63,6 +63,7 @@ from quota.latency_probe import ArpRttProbe
 from quota.netmgr import TopologyManager
 from quota.nftables import NftablesEngine
 from quota.schedule_nft import ScheduleFirewall
+from quota.video_saver import VIDEO_DOMAINS, VideoMarker, device_rate
 from quota.tailscale import TailscaleManager
 from quota.upnp import (SETTING_KEY as UPNP_SETTING_KEY, UpnpContext,
                         UpnpManager, normalize_settings as upnp_settings)
@@ -253,7 +254,7 @@ def _make_tun2socks_manager(cfg: cfg_mod.Config):
 
 
 def _parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Netrex gateway")
+    p = argparse.ArgumentParser(description="Matrix gateway")
     p.add_argument("--config", default=None, help="path to config.yaml")
     env_port = os.environ.get("QUOTA_PORT")
     p.add_argument(
@@ -319,6 +320,13 @@ class Gateway:
         self.schedule_fw: ScheduleFirewall | None = None
         #: MAC -> schedules.Cut of the last tick (devices off by schedule)
         self._schedule_cuts: dict = {}
+        #: video saver: the ``inet quota_video`` nft table that marks video
+        self.video_marker: VideoMarker | None = None
+        #: "on" | "off" | why it cannot work: "external_dns", "no_nftset",
+        #: "unavailable" (no packet engine / DNS manager), "error"
+        self._video_state = "off"
+        #: video servers handed to dnsmasq (None = leave its file alone)
+        self._video_sites: list[str] | None = None
         self.dns_manager: _dns_rules.DnsRuleManager | None = None  # domain filtering
         #: VPN-share policy routing (quota.vpnshare.VpnShareManager); None
         #: when cfg.vpn_share.enabled is false. Reconciles the client-subnet
@@ -603,6 +611,8 @@ class Gateway:
             self.schedule_fw = ScheduleFirewall(
                 getattr(self.engine, "_local_networks", []),
                 getattr(self.engine, "_local_networks6", []))
+        if self.video_marker is None and isinstance(self.engine, NftablesEngine):
+            self.video_marker = VideoMarker()
         if self.shaper is None:
             self.shaper = _make_shaper(self.cfg)
         if self.dns_manager is None:
@@ -628,7 +638,7 @@ class Gateway:
     async def startup_subsystems(self) -> None:
         """Background initialization of kernel rules, shaping, firewall, tailers."""
         if self._standby():
-            log.warning("STANDBY: another Netrex/DHCP server owns this network - "
+            log.warning("STANDBY: another Matrix/DHCP server owns this network - "
                         "nothing is applied on the LAN until this box takes it over "
                         "(dashboard > Server migration)")
             return
@@ -2469,6 +2479,9 @@ class Gateway:
         except Exception:  # noqa: BLE001
             log.exception("wan fall-back tick failed")
 
+        # 5-. Video saver: mark video packets before the shaper asks whether
+        #     there is anything to slow.
+        await self._timed("_sync_video_saver", self._sync_video_saver())
         # 5. Linux: reconcile the tc speed-shaping tree (settings + live IPs).
         #    update_state is signature-gated, so an unchanged state does not
         #    touch the kernel; a DB edit lands here within one tick (<=15 s).
@@ -2542,6 +2555,54 @@ class Gateway:
         except Exception:  # noqa: BLE001
             log.exception("network self-heal tick failed")
 
+    async def _sync_video_saver(self) -> None:
+        """Reconcile the packet marking of the video saver and remember which
+        servers dnsmasq must report (written by :meth:`_sync_dns_rules`)."""
+        from quota import dns_mode as _dns_mode
+        marker = self.video_marker
+        try:
+            cfg = await self.service.get_saver()
+            if not (cfg["enabled"] and cfg["video"]):
+                state = "off"
+                if marker is not None:
+                    await asyncio.to_thread(marker.sync, False)
+            elif marker is None or self.dns_manager is None:
+                state = "unavailable"
+            elif _dns_mode.is_external(self._dns_mode_cfg):
+                state = "external_dns"  # we never see the names
+            elif not await asyncio.to_thread(marker.dnsmasq_supported):
+                state = "no_nftset"
+            else:
+                state = ("on" if await asyncio.to_thread(marker.sync, True)
+                         else "error")
+        except Exception:  # noqa: BLE001 - an optional feature never stalls a tick
+            log.exception("video saver: sync failed")
+            return
+        self._video_state = state
+        if marker is not None:
+            self._video_sites = (
+                list(dict.fromkeys([*VIDEO_DOMAINS, *cfg["sites"]]))
+                if state == "on" else [])
+
+    async def _apply_saver_now(self) -> None:
+        """API hook: the Saving tab's settings changed."""
+        await self._sync_video_saver()
+        await self._sync_dns_rules()
+        await self._reshaping_now()
+
+    async def _video_status(self) -> dict[str, object]:
+        """What the dashboard shows: is it really working, and on how much."""
+        state = self._video_state
+        shaper = self.shaper
+        if state == "on" and not (
+                shaper is not None and getattr(shaper, "available", False)
+                and getattr(shaper, "video_supported", True)):
+            state = "no_shaper"
+        stats = {"addresses": 0, "bytes": 0}
+        if self.video_marker is not None and state in ("on", "no_shaper"):
+            stats = await asyncio.to_thread(self.video_marker.stats)
+        return {"state": state, **stats}
+
     async def _sync_shaping(self, ip_to_mac: dict[str, str]) -> None:
         """Push the latest shaping settings + device caps into the tc shaper.
 
@@ -2561,6 +2622,9 @@ class Gateway:
                 guest_speed = await self.service.guest_speed_limit_mbps()
                 users = {u.id: u for u in await self.database.list_users()}
                 devices = {d.mac.lower(): d for d in await self.database.list_devices()}
+                saver = await self.service.get_saver()
+                video_on = self._video_state == "on"
+                shaper.ping_guard = saver["enabled"] and saver["ping"]
                 rate_map: list[dict[str, object]] = []
                 # IPv6 addresses ride on their device's (IPv4) entry as ``ip6``
                 v6_by_mac: dict[str, list[str]] = {}
@@ -2592,6 +2656,10 @@ class Gateway:
                         "user_up": user_up,
                         "ip6": sorted(v6_by_mac.get(mac.lower(), ())),
                     })
+                    if video_on and dev.mac != GATEWAY_MAC:
+                        slow = device_rate(dev.video_mbps, saver["mbps"])
+                        if slow > 0:
+                            rate_map[-1]["video"] = slow
                 # "VPN active" = the tunnel is genuinely carrying the client
                 # subnet right now (VpnShareManager applied the policy route).
                 # The DB switch alone is NOT enough: with the switch on but the
@@ -2650,6 +2718,20 @@ class Gateway:
                     self._shaping_idle_reason = "line"
                 else:
                     self._shaping_idle_reason = None
+
+                if not (shaping_enabled and total_down > 0) and any(
+                        e.get("video") for e in rate_map):
+                    # The video saver must work on its own: with no download
+                    # line speed set (or shaping off) build the download tree
+                    # at LAN speed, which limits nothing except video. The
+                    # speed caps stay exactly as (in)active as the admin left
+                    # them, which is what the dashboard's hint says.
+                    if not shaping_enabled:
+                        total_up = 0.0
+                    shaping_enabled = True
+                    total_down = config["lan_rate_mbps"] or 1000.0
+                    for e in rate_map:
+                        e["down"] = e["user_down"] = 0.0
 
                 # A tree rebuild runs ~70-115+ sequential `tc` subprocesses
                 # (~1.5-5 s). Keep it OFF the event loop (WS pushes + API
@@ -2774,7 +2856,9 @@ class Gateway:
                 await asyncio.to_thread(
                     manager.apply, devices, rules, dns_servers, device_ids_by_user,
                     static_map, schedule_sites,
-                    _dm.is_external(self._dns_mode_cfg))
+                    _dm.is_external(self._dns_mode_cfg),
+                    **({} if self._video_sites is None
+                       else {"video_sites": self._video_sites}))
         except Exception:  # noqa: BLE001
             log.exception("failed to sync DNS filtering rules")
 
@@ -3815,7 +3899,7 @@ def main() -> None:
         cfg.log_level = "DEBUG"
 
     setup_logging(cfg.log_level, cfg.log_file)
-    log.info("Netrex starting (bundle %.1f GB, reset day %d)",
+    log.info("Matrix starting (bundle %.1f GB, reset day %d)",
              cfg.bundle.total_gb, cfg.bundle.reset_day)
 
     gateway = Gateway(cfg, config_path=resolved_config_path)
@@ -3890,6 +3974,8 @@ def main() -> None:
                          dns_apply=gateway._apply_dns_now,
                          schedule_apply=gateway._apply_schedules_now,
                          schedule_sites_apply=gateway._apply_schedule_sites_now,
+                         saver_apply=gateway._apply_saver_now,
+                         saver_status_getter=gateway._video_status,
                          vpn_apply=gateway._apply_vpn_now,
                          vpn_status_getter=gateway._vpn_status,
                          dnslog_health_getter=gateway._dnslog_health,

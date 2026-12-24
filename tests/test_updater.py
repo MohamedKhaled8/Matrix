@@ -266,7 +266,7 @@ def test_install_uses_release_asset_url():
     assert up._find_deb_url(RELEASE, "0.3.1") == "https://example/deb"
     # no assets -> constructed URL fallback
     assert up._find_deb_url({}, "0.3.1") == (
-        "https://github.com/UserJoo9/Netrex/releases/download/"
+        "https://github.com/MohamedKhaled8/Matrix/releases/download/"
         "v0.3.1/netrex_0.3.1_all.deb")
 
 
@@ -411,14 +411,24 @@ def test_repo_candidates_known_names_expand_custom_stays_alone():
     both = [NEW_REPO, LEGACY_REPO]
     assert repo_candidates("UserJoo9/QuotaManager") == both
     assert repo_candidates("userjoo9/netrex") == both
-    assert repo_candidates("") == both
+    # empty = this project only, never the upstream releases
+    assert repo_candidates("") == ["MohamedKhaled8/Matrix"]
     # a fork must never silently start pulling the upstream project's releases
     assert repo_candidates("someone/fork") == ["someone/fork"]
 
 
+def test_default_updates_come_only_from_this_project():
+    """Upstream releases would overwrite this project's own features."""
+    fetch = _answers({"MohamedKhaled8/Matrix": OSError("HTTP Error 404: Not Found")})
+    up = Updater(FakeDb(), current_version="0.2.0", fetch_json=fetch)
+    st = run(up.check_now())
+    assert st["available"] is False
+    assert fetch.asked == ["MohamedKhaled8/Matrix"]
+
+
 def test_new_name_is_asked_first_and_wins():
     fetch = _answers({"UserJoo9/Netrex": RELEASE, "UserJoo9/QuotaManager": OSError("x")})
-    up = Updater(FakeDb(), current_version="0.2.0", fetch_json=fetch,
+    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
                  fetch_text=lambda url, timeout=20: CHANGELOG)
     st = run(up.check_now())
     assert st["latest_version"] == "0.3.1"
@@ -432,7 +442,7 @@ def test_before_the_rename_the_legacy_name_answers():
     fetch = _answers({"UserJoo9/Netrex": OSError("HTTP Error 404: Not Found"),
                       "UserJoo9/QuotaManager": {"tag_name": "v0.3.1", "assets": []}})
     texts = []
-    up = Updater(FakeDb(), current_version="0.2.0", fetch_json=fetch,
+    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
                  fetch_text=lambda url, timeout=20: texts.append(url) or CHANGELOG,
                  install_kind="deb")
     st = run(up.check_now())
@@ -448,7 +458,7 @@ def test_versions_of_two_repositories_are_never_compared():
     """First answer wins: a newer tag under the second name is ignored."""
     old = {"tag_name": "v9.9.9", "assets": []}
     fetch = _answers({"UserJoo9/Netrex": RELEASE, "UserJoo9/QuotaManager": old})
-    up = Updater(FakeDb(), current_version="0.2.0", fetch_json=fetch,
+    up = Updater(FakeDb(), repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch,
                  fetch_text=lambda url, timeout=20: CHANGELOG)
     assert run(up.check_now())["latest_version"] == "0.3.1"
 
@@ -460,7 +470,7 @@ def test_both_names_failing_reports_the_error_and_keeps_last_known():
     run(ok.check_now())
     fetch = _answers({"UserJoo9/Netrex": OSError("offline"),
                       "UserJoo9/QuotaManager": OSError("offline too")})
-    down = Updater(db, current_version="0.2.0", fetch_json=fetch)
+    down = Updater(db, repo="UserJoo9/Netrex", current_version="0.2.0", fetch_json=fetch)
     st = run(down.check_now())
     assert st["available"] is True and "offline" in st["error"]
     assert fetch.asked == ["UserJoo9/Netrex", "UserJoo9/QuotaManager"]

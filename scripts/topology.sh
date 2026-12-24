@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex — runtime topology applier (called by the dashboard WAN tab)
+#  Matrix — runtime topology applier (called by the dashboard WAN tab)
 # ---------------------------------------------------------------------------
 #  Applies the WAN ("strong": the box dials PPPoE) or LAN (box behind the
 #  router) topology WITHOUT re-running the full setup script. Invoked by the
@@ -216,7 +216,7 @@ _nic_lan() {
 _dnsmasq_wan() {
     log "dnsmasq -> WAN mode (upstream $UPSTREAM_DNS)"
     cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Netrex gateway — WAN mode (no router on the LAN; the box dials PPPoE)
+# Matrix gateway — WAN mode (no router on the LAN; the box dials PPPoE)
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the AP's is disabled). Be
@@ -234,7 +234,7 @@ $DNS_OPTION_LINE
 # resolver on the LAN — forward straight to $UPSTREAM_DNS.
 no-resolv
 server=$UPSTREAM_DNS
-# Log new leases so Netrex can learn MAC<->IP bindings
+# Log new leases so Matrix can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
@@ -243,7 +243,7 @@ EOF
 _dnsmasq_lan() {
     log "dnsmasq -> LAN mode (upstreams $WAN_GATEWAY + $UPSTREAM_DNS)"
     cat > /etc/dnsmasq.d/quota-gateway.conf <<EOF
-# Netrex gateway
+# Matrix gateway
 interface=$LAN_IF
 bind-interfaces
 # We are the only DHCP server on this L2 (the router's is disabled). Be
@@ -262,7 +262,7 @@ $DNS_OPTION_LINE
 no-resolv
 server=$WAN_GATEWAY
 server=$UPSTREAM_DNS
-# Log new leases so Netrex can learn MAC<->IP bindings
+# Log new leases so Matrix can learn MAC<->IP bindings
 log-dhcp
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 EOF
@@ -424,7 +424,7 @@ _pppoe_wan() {
     # address or no PADO at all. lcp-echo-*: notice a dead session in ~60 s.
     if [ -n "$PPPOE_USER" ]; then
         cat > /etc/ppp/peers/quota-wan <<EOF
-# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
+# Matrix PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
 persist
@@ -452,7 +452,7 @@ EOF
         chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets
     else
         cat > /etc/ppp/peers/quota-wan <<EOF
-# Netrex PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
+# Matrix PPPoE peer (WAN mode) — dialed by quota-wan-ppp.service
 plugin pppoe.so
 $PPP_IF
 persist
@@ -477,7 +477,7 @@ EOF
     fi
     cat > /etc/systemd/system/quota-wan-ppp.service <<EOF
 [Unit]
-Description=Netrex PPPoE WAN (dial $PPP_IF -> ppp0)
+Description=Matrix PPPoE WAN (dial $PPP_IF -> ppp0)
 After=network-online.target
 Wants=network-online.target
 # Never give up: after a power cut the modem/ONT can take minutes to answer.

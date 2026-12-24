@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.png" alt="Netrex — fair internet for everyone at home" width="100%">
+  <img src="docs/brand/banner.png" alt="Matrix — fair internet for everyone at home" width="100%">
 </p>
 
 <p align="center">
@@ -8,9 +8,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/UserJoo9/Netrex/releases/latest"><img src="https://img.shields.io/badge/release-latest-2563EB?style=for-the-badge&labelColor=0B1220" alt="Latest release"></a>
-  <a href="https://github.com/UserJoo9/Netrex/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-CI-16A34A?style=for-the-badge&labelColor=0B1220" alt="Tests"></a>
-  <a href="https://github.com/UserJoo9/Netrex/stargazers"><img src="https://img.shields.io/badge/GitHub-star%20us-22D3EE?style=for-the-badge&logo=github&logoColor=white&labelColor=0B1220" alt="Stars"></a>
+  <a href="https://github.com/MohamedKhaled8/Matrix/releases/latest"><img src="https://img.shields.io/badge/release-latest-2563EB?style=for-the-badge&labelColor=0B1220" alt="Latest release"></a>
+  <a href="https://github.com/MohamedKhaled8/Matrix/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-CI-16A34A?style=for-the-badge&labelColor=0B1220" alt="Tests"></a>
+  <a href="https://github.com/MohamedKhaled8/Matrix/stargazers"><img src="https://img.shields.io/badge/GitHub-star%20us-22D3EE?style=for-the-badge&logo=github&logoColor=white&labelColor=0B1220" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-22D3EE?style=for-the-badge&labelColor=0B1220" alt="Apache 2.0 license"></a>
 </p>
 
@@ -32,10 +32,10 @@
 </p>
 
 > [!NOTE]
-> **Quota Manager is now Netrex.** Same project, same features, same settings — just a new name. Existing gateways update normally from the dashboard or apt.
+> **Matrix is built on [Netrex](https://github.com/UserJoo9/Netrex)** (formerly Quota Manager) and adds a **Saving** page: video saver, ping protection, and the speed and video quality of each device in one place. The service and commands on the box are still called `netrex`.
 
 <p align="center">
-  <img src="docs/screenshots/overview-en.png" alt="Netrex dashboard — overview" width="100%">
+  <img src="docs/screenshots/overview-en.png" alt="Matrix dashboard — overview" width="100%">
 </p>
 
 <table>
@@ -78,7 +78,7 @@ Every person gets a monthly allowance (a fixed number of GB, or an equal share o
 A small always-on computer sits between your router and your devices. Your router keeps WiFi; this computer hands out the addresses and counts the traffic.
 
 <p align="center">
-  <img src="docs/diagrams/EN_sketch_diagram.png" width="640" alt="How Netrex connects">
+  <img src="docs/diagrams/EN_sketch_diagram.png" width="640" alt="How Matrix connects">
 </p>
 
 ---
@@ -99,35 +99,16 @@ You need **one always-on device** connected to your router **by cable**. Pick yo
 
 ### Linux PC or laptop
 
-Works on **Debian, Kali and Ubuntu** (apt), **Fedora** (rpm), **Arch / Manjaro** (pacman) and any other systemd distro (tarball). Debian-family first. Run in a terminal:
+Works on **Debian, Kali, Ubuntu, Fedora, Arch / Manjaro** and other systemd distros. Debian-family first. Run in a terminal:
 
 ```bash
-sudo apt-get update
-sudo install -d /etc/apt/keyrings
-curl -fsSL https://UserJoo9.github.io/Netrex/netrex.gpg | \
-  sudo gpg --dearmor -o /etc/apt/keyrings/netrex.gpg
-echo "deb [signed-by=/etc/apt/keyrings/netrex.gpg] https://UserJoo9.github.io/Netrex stable main" | \
-  sudo tee /etc/apt/sources.list.d/netrex.list
-sudo apt-get update
-sudo apt-get install netrex
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/MohamedKhaled8/Matrix.git
+cd Matrix
+sudo bash packaging/generic/install.sh
 ```
 
-Prefer a single file? Download `netrex_<version>_all.deb` from [Releases](https://github.com/UserJoo9/Netrex/releases) and run `sudo apt install ./netrex_*_all.deb`.
-
-**Other distros** - download the matching file from [Releases](https://github.com/UserJoo9/Netrex/releases):
-
-```bash
-# Fedora / RHEL family
-sudo dnf install ./netrex-<version>-1.noarch.rpm
-
-# Arch / Manjaro
-sudo pacman -U netrex-<version>-1-any.pkg.tar.zst
-
-# Any other systemd distro
-tar xzf netrex-<version>.tar.gz && cd netrex-<version> && sudo ./install.sh
-```
-
-The in-app updater picks the right file for how you installed. Fedora and Arch support is new: if your box runs SELinux or firewalld and forwarded traffic is blocked, set `QUOTA_DISABLE_FIREWALLD=1` before installing, or open an issue with the output.
+The installer adds the packages it needs. On Fedora or Arch, install `git` with `dnf` or `pacman` instead of the first line. Fedora and Arch support is new: if your box runs SELinux or firewalld and forwarded traffic is blocked, set `QUOTA_DISABLE_FIREWALLD=1` before installing.
 
 Then continue with [First setup](#first-setup).
 
@@ -168,7 +149,7 @@ The card is found automatically (the one holding `192.168.2.1`), so a different 
 5. In the VM settings → Network Adapter → Configure Adapters/Advanced, untick **Replicate physical network connection state**.
 6. Check the link negotiates **1 Gbps**. A 100 Mbps link on a gigabit adapter usually means a bad cable or port.
 
-Great for trying Netrex before buying anything.
+Great for trying Matrix before buying anything.
 
 ### Old Android phone (rooted)
 
@@ -187,7 +168,7 @@ OpenWrt 22.03+ with 128 MB+ RAM (on small-flash routers, use a USB drive with Ex
 OpenWrt 25.12 replaced `opkg` with `apk`; the installer below detects which one your router has (22.03-24.10 use `opkg`):
 
 ```bash
-wget -O /tmp/install_openwrt.sh https://raw.githubusercontent.com/UserJoo9/Netrex/main/scripts/install_openwrt.sh
+wget -O /tmp/install_openwrt.sh https://raw.githubusercontent.com/MohamedKhaled8/Matrix/main/scripts/install_openwrt.sh
 sh /tmp/install_openwrt.sh
 ```
 
@@ -217,7 +198,7 @@ Password: **`admin`** — you'll be asked to change it right away.
 >
 > Give the gateway a fixed address (reserve it on the router) — if its address changes, nobody gets internet.
 >
-> `http://192.168.2.1` (port 80) also lands on the dashboard: Netrex installs an nftables rule (`ip daddr <gateway> tcp dport 80 redirect to :8080`, table `inet quota_nat`) that sends everything addressed to the gateway on port 80 to port 8080. If you run another web server (nginx, ...) on the gateway address, set `panel_port80_redirect: false` under `engine:` in `/etc/quota-gateway/config.yaml` and restart `quota-gateway`; the rule is removed and stays off across updates. The guest sign-in page is a separate rule and is not affected.
+> `http://192.168.2.1` (port 80) also lands on the dashboard: Matrix installs an nftables rule (`ip daddr <gateway> tcp dport 80 redirect to :8080`, table `inet quota_nat`) that sends everything addressed to the gateway on port 80 to port 8080. If you run another web server (nginx, ...) on the gateway address, set `panel_port80_redirect: false` under `engine:` in `/etc/quota-gateway/config.yaml` and restart `quota-gateway`; the rule is removed and stays off across updates. The guest sign-in page is a separate rule and is not affected.
 
 ---
 
@@ -242,6 +223,7 @@ Many internet lines block or drop connections coming from outside, so opening a 
 | **Overview** | Remaining bundle, days left, live speed and who is using it right now |
 | **People & devices** | Add people, move devices, top up GB, speed limits, block or kick |
 | **Quota** | Bundle size, renewal day, top-up packs, optional daily quota switch |
+| **Saving** | Video saver, ping protection, speed and video quality of each device, one switch for all of it |
 | **Network** | Guest mode, new-device rules, IP reservations, allow / block lists |
 | **Internet** | Line status, public IP, direct PPPoE mode, remote access with Tailscale |
 | **Security** | Firewall, ad & content blocking, UPnP, HTTPS |
@@ -263,6 +245,10 @@ Handy to know:
 - **Guest vouchers:** in **Network** → *Guest vouchers*, create a one-time code with a GB allowance (and an optional expiry or note). A guest waiting on the portal page types the code and gets that allowance right away, without you approving them by hand. Each code works once; unused codes can be revoked from the same list. Waiting guests show as *Pending approval* in People & devices.
 - **VPN share covers IPv4 only:** when the VPN is shared with the whole network, only IPv4 traffic goes through the tunnel. A device that also has IPv6 keeps its real provider address for its IPv6 traffic — the VPN does not hide it — and the dashboard says so wherever the share shows as on. If you need everything hidden, you can switch IPv6 off entirely (`dhcp.ipv6_enable: false` in `config.yaml`); that turns off all IPv6, including the instant fallback to IPv4 the closed IPv6 gate gives you when the provider has no IPv6.
 - **Sharing**: drop files or folders on the Share page, or send them straight to another device on the WiFi (up to 50 MB; several files or folders arrive as one ZIP).
+- **Saving** (new page): everything that makes the bundle last, in one place. The **saving switch** at the top turns the video saver and ping protection off together, and the gateway then works as if they did not exist; speeds, quotas and the ad blocker stay as you set them. If someone complains and you don't know why, turn it off and try again.
+  - **Video saver**: slows only video so its quality drops by itself, while browsing, downloads and games keep the device's speed. On by default at 1.5 Mbps (about 480p). Raise it for a TV: 480p looks poor on a big screen. Facebook and Instagram photos share servers with their videos, so they may load slower too.
+  - **Ping protection**: when the devices' speeds add up to more than the line, shares the line between them so ping stays low. Needs your line speed in **Network**.
+  - **Each device**: set the internet speed and the video quality of one phone.
 - **Internet schedule** (new page): turn the internet off at set times for chosen people or devices, e.g. *School nights* 23:00-07:00 Sunday to Thursday. Start from a ready plan or set your own times (a time can run past midnight), mark holidays as days off, give **bonus time** (+15/+30/+60 min) without editing, and list sites that stay **always allowed** (school platform, study sites). The device's card shows when its internet comes back; the home network keeps working. The gateway frees each device at its end time on its own, even if the service restarts. Always-allowed sites only open on devices that use the gateway for DNS (turn off Private DNS / secure DNS on that device).
 - **Network drives** (Share page): plug a hard disk into the gateway and press *Share*, or add a folder another PC or the router already shares (`//192.168.1.5/Movies`). Devices open it at `\\192.168.2.1\<name>` (Windows) or `smb://192.168.2.1/<name>`, no password. **Access** on each share picks who gets in (every device with internet, or only the devices you choose) and gives any device read-write, read-only or no access; cut-off devices never get in. Shares are reachable from the home network only. The first time, the page offers to install Samba. Shares come back on their own after a reboot or when the disk is plugged back in.
 - **Restart / factory reset / turn off** (System → Power): restart the gateway or the whole machine; factory reset puts the settings back to how a fresh install starts without reinstalling (tick *keep people and devices* to keep people, devices, the bundle, this month's usage and your password; the line mode and PPPoE login always stay, and the database is backed up to `/var/lib/quota-gateway/backups/` first); turn off stops the gateway and keeps it off after a reboot (turn the router's DHCP back on first; to start it again: `sudo systemctl enable --now dnsmasq quota-gateway`).
@@ -272,19 +258,26 @@ Handy to know:
 
 ## Move to a new server
 
-Install Netrex on the new machine and plug it into the same network. It looks for a server that is already running first, and when it finds one it waits on **standby**: it hands out no addresses, so there is never a second DHCP server on your network.
+Install Matrix on the new machine and plug it into the same network. It looks for a server that is already running first, and when it finds one it waits on **standby**: it hands out no addresses, so there is never a second DHCP server on your network.
 
 1. On the new machine open **Server migration**. The old server is listed as *Serving now*. Press **Take over from this server** (or type its IP address).
 2. The old server's dashboard shows an 8-digit code. Type it on the new machine.
 3. Press **Approve and hand over** on the old server, then **Take over now** on the new one.
 
-Everything moves over an encrypted link: people, devices, fixed IPs, this month's usage and your settings. It is checked before anything is replaced. The old server steps aside, the new one takes the network a few seconds later, and devices keep their IP addresses. The old server then stays on standby and you can switch it off. If the new server is not healthy, the old one takes the network back by itself. To move back later, run Netrex on the old machine again and do the same steps the other way round.
+Everything moves over an encrypted link: people, devices, fixed IPs, this month's usage and your settings. It is checked before anything is replaced. The old server steps aside, the new one takes the network a few seconds later, and devices keep their IP addresses. The old server then stays on standby and you can switch it off. If the new server is not healthy, the old one takes the network back by itself. To move back later, run Matrix on the old machine again and do the same steps the other way round.
 
 ## Update & remove
 
-The dashboard checks for updates itself (**System → Updates**) and can install them in one click. Your settings and data are kept.
+Run this in the `Matrix` folder you installed from. Your settings and data are kept.
 
-**Updates are safe.** Before updating, Netrex saves the working version, your settings and the network setup; afterwards it checks the service, the LAN and the internet for up to 5 minutes. If something is not working it goes back to the previous version by itself and tells you why (a banner on the dashboard and the Activity log). The first update that brings this feature only saves the working version. By hand: `sudo bash /var/lib/quota-gateway/rollback/guard.sh status` (or `rollback`).
+```bash
+git pull && sudo bash packaging/generic/install.sh           # update
+sudo bash packaging/generic/install.sh --uninstall           # remove, keep data
+```
+
+One-click updates from the dashboard (**System → Updates**) start working once this project publishes its first signed release.
+
+**Updates are safe.** Before updating, Matrix saves the working version, your settings and the network setup; afterwards it checks the service, the LAN and the internet for up to 5 minutes. If something is not working it goes back to the previous version by itself and tells you why (a banner on the dashboard and the Activity log). The first update that brings this feature only saves the working version. By hand: `sudo bash /var/lib/quota-gateway/rollback/guard.sh status` (or `rollback`).
 
 ### If the internet is lost after an update
 
@@ -297,19 +290,8 @@ sudo netrex-rescue lan      # only hang up PPPoE and use the router, keep this v
 sudo netrex-rescue restore  # only put back the saved version
 ```
 
-If `netrex-rescue` is missing (very old install) or the box will not start it, install the previous version by hand: download `netrex_<version>_all.deb` of the old release from the GitHub releases page and run `sudo apt-get install --allow-downgrades ./netrex_<version>_all.deb`.
+If `netrex-rescue` is missing or the box will not start it, install again from the `Matrix` folder: `sudo bash packaging/generic/install.sh`.
 The saved copy lives in `/var/lib/quota-gateway/rollback/` (`pending/` while an update runs, `last-good/` after a good one) and the result of the last update is `/var/lib/quota-gateway/update-result.json`. The same steps are shown in **System → Updates**.
-
-> Coming from 0.6.5? Its in-dashboard updater has a bug: install 0.6.6 once by hand with `sudo apt-get install ./netrex_0.6.6_all.deb`, after that the dashboard updater works.
-
-```bash
-sudo apt-get update && sudo apt-get install --only-upgrade netrex   # update
-sudo apt remove netrex                                                    # remove, keep data
-sudo apt purge netrex                                                     # remove everything
-```
-
-> Installed it earlier as `quota-manager`? Run `sudo apt-get update && sudo apt-get install netrex` once (or update from the dashboard). The old package is removed automatically; your settings and data stay. Use `apt-get install`, not `apt-get upgrade`: `upgrade` skips packages it has to newly install.
-
 
 Your data lives in `/var/lib/quota-gateway/quota.db`. To back it up (safe while the gateway is running):
 
@@ -327,10 +309,11 @@ Don't just copy `quota.db` with `cp` while the gateway runs: recent changes may 
 | Device has internet but isn't counted | Turn off IPv6 / Router Advertisement on the router |
 | A computer has no internet and shows under *Unmanaged devices* | It uses a **manually typed IP**. Set it to obtain an IP **automatically (DHCP)**; to keep one fixed address, reserve it for that device in the dashboard instead |
 | Running in a VM: devices connect but no internet, counters stay 0 | The VM is bridged to Wi-Fi. Bridge it to the **Ethernet** card (see [virtual machine](#windows--mac-virtual-machine)) |
-| Install says "no installation candidate" | Run `sudo apt-get update` first |
 | Everything stopped after a reboot | `sudo systemctl enable --now netrex` |
 | Forgot the password | Ask in an issue, or see the developer guide below |
 | Speed limits do nothing | Network page → turn shaping on and enter your real line speed |
+| Video looks poor on one device | Saving page → *Each device* → raise its video quality |
+| Video is not slowed on one phone | Turn off *Private DNS* and any VPN app on that phone, then reopen the video |
 
 ## Good to know
 

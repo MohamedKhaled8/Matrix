@@ -66,7 +66,7 @@ def test_unit_description_is_rebranded_but_the_old_one_still_matches(tmp_path):
     assert reconcile_ppp_interface(wan_interface="enp10s0f1", run=FakeSystemd(),
                                    peer_path=peer, service_path=service,
                                    settle_s=0, sleep=lambda _s: None)
-    assert "Description=Netrex PPPoE WAN (dial enp10s0f1 -> ppp0)" in service.read_text()
+    assert "Description=Matrix PPPoE WAN (dial enp10s0f1 -> ppp0)" in service.read_text()
     # an already-rebranded unit is updated in place too
     assert reconcile_ppp_interface(wan_interface="enp2s0", run=FakeSystemd(),
                                    peer_path=peer, service_path=service,

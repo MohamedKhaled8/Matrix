@@ -1,5 +1,5 @@
 #!/bin/bash
-# Netrex update guard - makes an update unable to leave a gateway offline.
+# Matrix update guard - makes an update unable to leave a gateway offline.
 #
 #   update_guard.sh snapshot [all|code|state]  save what a rollback needs and
 #                                              arm the safety timer
@@ -538,10 +538,10 @@ cmd_status() {
 cmd_install_unit() {
     local unit="$ROOTFS/etc/systemd/system/netrex-update-guard.service"
     cat > "$unit" <<EOF
-# Netrex: after a power cut / crash in the middle of an update, finish the
+# Matrix: after a power cut / crash in the middle of an update, finish the
 # safety check (or roll back) at boot. Does nothing when no update is pending.
 [Unit]
-Description=Netrex update safety check
+Description=Matrix update safety check
 ConditionPathExists=$PENDING/armed
 After=network-online.target
 

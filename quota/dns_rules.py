@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from quota.video_saver import VIDEO_NFTSET
+
 log = logging.getLogger("quota.dns_rules")
 
 SCOPE_GLOBAL = "global"
@@ -341,7 +343,7 @@ def fetch_url(url: str, timeout: float = 45.0) -> str:
     """Best-effort fetch of a preset source. Raises on failure — the caller
     decides whether that should keep a previously cached list."""
     _assert_safe_preset_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Netrex"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Matrix"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read().decode("utf-8", errors="replace")
 
@@ -709,13 +711,14 @@ def resolve_domain_status(domain: str, rules: Iterable[Any],
 #: nftables sets the "always allowed during a schedule" sites are collected in
 #: (see quota/schedule_nft.py).
 SCHEDULE_NFTSET = "4#inet#quota_schedule#allow4,6#inet#quota_schedule#allow6"
+
+VIDEO_CONF_HEADER = ("# Managed by Matrix: video servers, so the video saver "
+                     "can slow only video. Do not edit.")
 #: domains per ``nftset=`` line (keeps every line far below dnsmasq's limit)
 _NFTSET_CHUNK = 20
 
 
-def render_schedule_sites(sites: Iterable[str]) -> str:
-    """dnsmasq lines that put every address of ``sites`` (and their
-    subdomains) into the schedule's allow sets as dnsmasq resolves them."""
+def _clean_sites(sites: Iterable[str]) -> list[str]:
     clean: list[str] = []
     for s in sites:
         try:
@@ -724,12 +727,47 @@ def render_schedule_sites(sites: Iterable[str]) -> str:
             continue  # never write a token dnsmasq could reject
         if d not in clean:
             clean.append(d)
+    return clean
+
+
+def _covered(domain: str, sites: Iterable[str]) -> bool:
+    return any(domain == s or domain.endswith("." + s) for s in sites)
+
+
+def _nftset_lines(sites: list[str], own: str, others: list[str],
+                  other_sets: str) -> list[str]:
+    """``nftset=`` lines for ``sites``. dnsmasq uses only the MOST SPECIFIC
+    matching line of a name, so a site that ``others`` also covers has to name
+    both features' sets or the other feature would silently lose it."""
+    shared = [d for d in sites if _covered(d, others)]
+    lines = []
+    for group, sets in (([d for d in sites if d not in shared], own),
+                        (shared, f"{own},{other_sets}")):
+        for i in range(0, len(group), _NFTSET_CHUNK):
+            chunk = group[i:i + _NFTSET_CHUNK]
+            lines.append(f"nftset=/{'/'.join(chunk)}/{sets}")
+    return lines
+
+
+def render_schedule_sites(sites: Iterable[str],
+                          video_sites: Iterable[str] = ()) -> str:
+    """dnsmasq lines that put every address of ``sites`` (and their
+    subdomains) into the schedule's allow sets as dnsmasq resolves them."""
     lines = ["# Managed by QuotaManager: sites allowed while an internet "
              "schedule is on. Do not edit."]
-    for i in range(0, len(clean), _NFTSET_CHUNK):
-        chunk = clean[i:i + _NFTSET_CHUNK]
-        lines.append(f"nftset=/{'/'.join(chunk)}/{SCHEDULE_NFTSET}")
+    lines += _nftset_lines(_clean_sites(sites), SCHEDULE_NFTSET,
+                           _clean_sites(video_sites), VIDEO_NFTSET)
     return "\n".join(lines) + "\n"
+
+
+def render_video_sites(sites: Iterable[str],
+                       schedule_sites: Iterable[str] = ()) -> str:
+    """The same for the video saver's sets (:mod:`quota.video_saver`). A site
+    that is on both lists is written once, by the schedule file."""
+    schedule = _clean_sites(schedule_sites)
+    mine = [d for d in _clean_sites(sites) if d not in schedule]
+    return "\n".join([VIDEO_CONF_HEADER, *_nftset_lines(
+        mine, VIDEO_NFTSET, schedule, SCHEDULE_NFTSET)]) + "\n"
 
 
 @dataclass
@@ -738,6 +776,7 @@ class DnsRuleManager:
     tags_file: str = "quota-tags.conf"
     rules_file: str = "quota-domains.conf"
     schedule_file: str = "quota-schedule.conf"
+    video_file: str = "quota-video.conf"
     reload_dnsmasq: bool = True
 
     def _write_if_changed(self, path: Path, content: str) -> bool:
@@ -760,20 +799,23 @@ class DnsRuleManager:
               device_ids_by_user: dict[int, list[int]],
               static_leases: Optional[dict[str, str]] = None,
               schedule_sites: Optional[Iterable[str]] = None,
-              external_dns: bool = False) -> bool:
+              external_dns: bool = False,
+              video_sites: Optional[Iterable[str]] = None) -> bool:
         """Render + write the files. Reloads dnsmasq only if a file's
         content actually changed. Returns True if a reload was triggered.
-        ``schedule_sites`` None leaves the schedule file untouched.
+        ``schedule_sites`` / ``video_sites`` None leaves that file untouched.
         ``external_dns`` (issue #125) suppresses everything that needs the
         built-in resolver — domain rules, per-device DNS tags, schedule-site
         resolution — while keeping the tag/static-lease file intact."""
         tags_text = render_tags(devices, static_leases=static_leases)
         if external_dns:
-            off = ("# Netrex — external DNS mode: domain rules, per-device DNS\n"
+            off = ("# Matrix — external DNS mode: domain rules, per-device DNS\n"
                    "# and schedule sites need the built-in resolver and are off.\n")
             rules_text = off
             if schedule_sites is not None:
                 schedule_sites = []
+            if video_sites is not None:
+                video_sites = []
         else:
             rules_text = render_rules(rules, dns_servers, device_ids_by_user)
 
@@ -782,7 +824,14 @@ class DnsRuleManager:
         files = [(tags_path, tags_text), (rules_path, rules_text)]
         if schedule_sites is not None:
             files.append((Path(self.conf_dir) / self.schedule_file,
-                          render_schedule_sites(schedule_sites)))
+                          render_schedule_sites(schedule_sites,
+                                                video_sites or ())))
+        if video_sites is not None:
+            video_path = Path(self.conf_dir) / self.video_file
+            # an unused feature creates no file (and so no dnsmasq restart)
+            if video_sites or video_path.exists():
+                files.append((video_path, render_video_sites(
+                    video_sites, schedule_sites or ())))
         previous = {path: self._read(path) for path, _ in files}
         changed = False
         for path, text in files:

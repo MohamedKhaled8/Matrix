@@ -476,7 +476,7 @@ class MigrationManager:
         }
         self.store.save()
         s.state = "restarting"
-        s.step(f"restarting Netrex with the imported data (epoch {ident.epoch})")
+        s.step(f"restarting Matrix with the imported data (epoch {ident.epoch})")
         try:
             w.close()
         except Exception:  # noqa: BLE001
@@ -641,7 +641,7 @@ class MigrationManager:
             "instance_id": str(info.get("instance_id", ""))[:64]})
         s.peer_pub = new_pub
         self.session = s
-        s.step(f"new Netrex {s.peer['hostname']} ({host}) wants to take over this network")
+        s.step(f"new Matrix {s.peer['hostname']} ({host}) wants to take over this network")
         eph = C.Ephemeral.new()
         my_pub = public_raw(self.store.key())
         await send_json(w, C.sign_message(self.store.key(), {

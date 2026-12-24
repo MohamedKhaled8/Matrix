@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex — PPPoE connection test (called by the dashboard WAN tab)
+#  Matrix — PPPoE connection test (called by the dashboard WAN tab)
 # ---------------------------------------------------------------------------
 #  Dials the PPPoE line with the credentials typed into the WAN tab on a
 #  THROWAWAY interface (ppp200) and reports whether an internet connection is

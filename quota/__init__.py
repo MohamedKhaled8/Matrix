@@ -1,1 +1,1 @@
-"""Netrex domain layer: nftables engine, shaping, quota service, persistence."""
+"""Matrix domain layer: nftables engine, shaping, quota service, persistence."""

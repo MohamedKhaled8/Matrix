@@ -278,7 +278,7 @@ def _fetch_rdap(ip: str) -> dict | None:
     try:
         req = urllib.request.Request(RDAP_URL.format(ip=ip),
                                      headers={"Accept": "application/rdap+json",
-                                              "User-Agent": "Netrex/1.0"})
+                                              "User-Agent": "Matrix/1.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:   # follows the RIR redirect
             return json.loads(resp.read().decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001 — offline / rate limited / bad JSON: just no name

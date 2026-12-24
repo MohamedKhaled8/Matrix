@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#  Netrex — nftables startup replay (diagnostic)
+#  Matrix — nftables startup replay (diagnostic)
 # ---------------------------------------------------------------------------
 #  A box where the journal reads "nftables engine unavailable: nft add
 #  failed: Error: No symbol type information" tells you a command failed, but

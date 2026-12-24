@@ -1,7 +1,7 @@
 """Conflict probes run before a box may serve the network.
 
 * ``dhcp_probe``  — broadcast a DHCPDISCOVER on the LAN NIC and collect every
-  DHCPOFFER (any DHCP server: another Netrex, a router with DHCP left on...).
+  DHCPOFFER (any DHCP server: another Matrix, a router with DHCP left on...).
   Uses a raw packet socket, so it works before the NIC has an IPv4 address.
 * ``arp_probe``   — duplicate-address check: does anyone answer ARP for an IP?
 * ``gratuitous_arp`` — after taking the gateway IP, tell every client the new
